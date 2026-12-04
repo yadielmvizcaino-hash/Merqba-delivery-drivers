@@ -116,6 +116,16 @@ export function isExpressShippingMethod(methodTitle?: string | null): boolean {
   return methodTitle.toLowerCase().includes('express');
 }
 
+export function isLocalPickupShippingMethod(methodTitle?: string | null): boolean {
+  if (!methodTitle) return false;
+  const normalized = methodTitle
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  return normalized.includes('recogida local') || normalized.includes('local pickup');
+}
+
 function formatPersonName(first?: string | null, last?: string | null): string {
   return [first, last].filter(Boolean).join(' ').trim();
 }
@@ -179,7 +189,8 @@ export function mapPedidoRowToOrder(row: PedidoRow): Order {
     row.total ??
     0;
 
-  const methodTitle = row.line_item_method_title || 'Envío estándar';
+  const rawMethodTitle = row['Tipo de envío']?.trim() || row.line_item_method_title?.trim() || '';
+  const methodTitle = rawMethodTitle || 'Envío estándar';
   const express = isExpressShippingMethod(methodTitle);
 
   const earnings =
@@ -243,7 +254,9 @@ export function mapPedidoRowToOrder(row: PedidoRow): Order {
 }
 
 export function mapPedidosToOrders(rows: PedidoRow[]): Order[] {
-  return rows.map(mapPedidoRowToOrder);
+  return rows
+    .filter((row) => !isLocalPickupShippingMethod(row['Tipo de envío'] || row.line_item_method_title))
+    .map(mapPedidoRowToOrder);
 }
 
 function sanitizeEnvValue(raw: string | undefined): string {

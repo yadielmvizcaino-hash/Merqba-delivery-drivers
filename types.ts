@@ -55,6 +55,7 @@ export interface PedidoRow {
   line_item_method_title: string | null;
   line_item_total_item: number | null;
   line_item_shop_name: string | null;
+  'Tipo de envío'?: string | null;
 }
 
 export interface Coordinates {
