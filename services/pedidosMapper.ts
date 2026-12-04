@@ -1,4 +1,5 @@
 import { Coordinates, Order, OrderStatus, PedidoRow } from '../types';
+import supabaseAppletConfig from '../supabase-applet-config.json';
 
 // Approximate municipal centroids in Havana & Cuba for routing when coordinates are not stored in `Pedidos`
 const MUNICIPALITY_COORDS: Record<string, Coordinates> = {
@@ -263,8 +264,12 @@ function getSupabaseRestBaseUrl(rawUrl: string): string {
 }
 
 function getSupabaseConfig(): { baseUrl: string; key: string } | null {
-  const rawUrl = sanitizeEnvValue(import.meta.env.VITE_SUPABASE_URL as string | undefined);
-  const rawKey = sanitizeEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined);
+  const rawUrl =
+    sanitizeEnvValue(import.meta.env.VITE_SUPABASE_URL as string | undefined) ||
+    sanitizeEnvValue(supabaseAppletConfig?.supabaseUrl);
+  const rawKey =
+    sanitizeEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ||
+    sanitizeEnvValue(supabaseAppletConfig?.publishableKey);
 
   if (!rawUrl || !rawKey) return null;
 
