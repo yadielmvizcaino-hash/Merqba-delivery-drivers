@@ -48,10 +48,11 @@ import { CUBA_GEOGRAPHY } from './constants/cuba';
 
 // --- State Management Hook ---
 const useAppStore = () => {
+  const supabaseEnabled = isSupabaseConfigured();
   const [driver, setDriver] = useState<DriverProfile>(MOCK_DRIVER);
-  const [orders, setOrders] = useState<Order[]>(MOCK_ORDERS);
+  const [orders, setOrders] = useState<Order[]>(() => (supabaseEnabled ? [] : MOCK_ORDERS));
   const [transactions, setTransactions] = useState<Transaction[]>(MOCK_TRANSACTIONS);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(supabaseEnabled);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
 
   const showToast = (message: string, type: 'success' | 'info' | 'error' = 'success') => {
@@ -73,7 +74,7 @@ const useAppStore = () => {
 
   useEffect(() => {
     let active = true;
-    const syncPedidos = () => {
+    const syncPedidos = (isInitial = false) => {
       fetchPedidosFromSupabase()
         .then((liveOrders) => {
           if (active && liveOrders !== null) {
@@ -81,18 +82,25 @@ const useAppStore = () => {
           }
         })
         .catch(() => {
-          // Keep current orders if Supabase REST is unreachable or RLS blocks reads
+          if (active && isInitial) {
+            showToast('No se pudieron cargar los pedidos desde Supabase.', 'error');
+          }
+        })
+        .finally(() => {
+          if (active && isInitial) {
+            setLoading(false);
+          }
         });
     };
 
-    syncPedidos();
-    const interval = isSupabaseConfigured() ? setInterval(syncPedidos, 30000) : null;
+    syncPedidos(true);
+    const interval = supabaseEnabled ? setInterval(() => syncPedidos(false), 30000) : null;
 
     return () => {
       active = false;
       if (interval) clearInterval(interval);
     };
-  }, []);
+  }, [supabaseEnabled]);
 
   const refreshOrders = async () => {
     setLoading(true);
@@ -629,7 +637,26 @@ const Dashboard = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
       )}
 
       {/* Order Grid */}
-      {filteredOrders.length === 0 ? (
+      {store.loading && store.orders.length === 0 ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-64 rounded-2xl border border-surfaceHighlight bg-surface p-5 animate-pulse flex flex-col justify-between"
+            >
+              <div className="space-y-3">
+                <div className="h-7 w-28 bg-surfaceElevated rounded-lg" />
+                <div className="h-4 w-44 bg-surfaceElevated rounded-lg" />
+              </div>
+              <div className="space-y-2">
+                <div className="h-4 w-full bg-surfaceElevated rounded-lg" />
+                <div className="h-4 w-3/4 bg-surfaceElevated rounded-lg" />
+              </div>
+              <div className="h-4 w-1/2 bg-surfaceElevated rounded-lg" />
+            </div>
+          ))}
+        </div>
+      ) : filteredOrders.length === 0 ? (
         <div className="text-center py-16 px-4 bg-surface/60 rounded-2xl border border-dashed border-surfaceHighlight">
           <div className="w-12 h-12 rounded-2xl bg-surfaceElevated border border-surfaceHighlight flex items-center justify-center mx-auto mb-4 text-textMuted">
             <Package size={24} />

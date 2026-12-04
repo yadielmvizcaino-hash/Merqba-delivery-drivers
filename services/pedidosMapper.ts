@@ -182,7 +182,7 @@ export function mapPedidoRowToOrder(row: PedidoRow): Order {
   const express = isExpressShippingMethod(methodTitle);
 
   const earnings =
-    row.shipping_total && row.shipping_total > 0
+    row.shipping_total !== null && row.shipping_total !== undefined
       ? Number(row.shipping_total)
       : express
       ? 12.0
@@ -245,11 +245,33 @@ export function mapPedidosToOrders(rows: PedidoRow[]): Order[] {
   return rows.map(mapPedidoRowToOrder);
 }
 
+function sanitizeEnvValue(raw: string | undefined): string {
+  if (!raw) return '';
+  let val = raw.trim().replace(/^["']|["']$/g, '');
+  const eqMatch = val.match(/^[A-Z0-9_]+=(.+)$/i);
+  if (eqMatch) {
+    val = eqMatch[1].trim().replace(/^["']|["']$/g, '');
+  }
+  return val;
+}
+
 function getSupabaseRestBaseUrl(rawUrl: string): string {
   return rawUrl
     .trim()
     .replace(/\/rest\/v1\/?$/i, '')
     .replace(/\/+$/, '');
+}
+
+function getSupabaseConfig(): { baseUrl: string; key: string } | null {
+  const rawUrl = sanitizeEnvValue(import.meta.env.VITE_SUPABASE_URL as string | undefined);
+  const rawKey = sanitizeEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined);
+
+  if (!rawUrl || !rawKey) return null;
+
+  const baseUrl = getSupabaseRestBaseUrl(rawUrl);
+  if (!/^https?:\/\//i.test(baseUrl)) return null;
+
+  return { baseUrl, key: rawKey };
 }
 
 function getSupabaseHeaders(supabaseKey: string, extraHeaders: Record<string, string> = {}): Record<string, string> {
@@ -264,23 +286,18 @@ function getSupabaseHeaders(supabaseKey: string, extraHeaders: Record<string, st
 }
 
 export function isSupabaseConfigured(): boolean {
-  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-  return Boolean(supabaseUrl && supabaseKey);
+  return getSupabaseConfig() !== null;
 }
 
 // Supabase REST API connector for `public."Pedidos"` using VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY
 export async function fetchPedidosFromSupabase(): Promise<Order[] | null> {
-  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+  const config = getSupabaseConfig();
+  if (!config) return null;
 
-  if (!supabaseUrl || !supabaseKey) return null;
-
-  const baseUrl = getSupabaseRestBaseUrl(supabaseUrl);
   const response = await fetch(
-    `${baseUrl}/rest/v1/Pedidos?select=*&order=date_created.desc.nullslast,id.desc`,
+    `${config.baseUrl}/rest/v1/Pedidos?select=*&order=date_created.desc.nullslast,id.desc`,
     {
-      headers: getSupabaseHeaders(supabaseKey),
+      headers: getSupabaseHeaders(config.key),
     }
   );
 
@@ -293,10 +310,8 @@ export async function fetchPedidosFromSupabase(): Promise<Order[] | null> {
 }
 
 export async function updatePedidoStatusInSupabase(orderId: string, newStatus: OrderStatus): Promise<boolean> {
-  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-
-  if (!supabaseUrl || !supabaseKey) return false;
+  const config = getSupabaseConfig();
+  if (!config) return false;
 
   const pedidoStatus = mapOrderStatusToPedidoStatus(newStatus);
   const payload: Partial<PedidoRow> = {
@@ -304,12 +319,11 @@ export async function updatePedidoStatusInSupabase(orderId: string, newStatus: O
     ...(newStatus === OrderStatus.COMPLETED ? { date_completed: new Date().toISOString() } : {}),
   };
 
-  const baseUrl = getSupabaseRestBaseUrl(supabaseUrl);
   const response = await fetch(
-    `${baseUrl}/rest/v1/Pedidos?id=eq.${encodeURIComponent(orderId)}`,
+    `${config.baseUrl}/rest/v1/Pedidos?id=eq.${encodeURIComponent(orderId)}`,
     {
       method: 'PATCH',
-      headers: getSupabaseHeaders(supabaseKey, {
+      headers: getSupabaseHeaders(config.key, {
         'Content-Type': 'application/json',
         Prefer: 'return=minimal',
       }),
