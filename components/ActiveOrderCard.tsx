@@ -1,6 +1,26 @@
-import React from 'react';
-import { MapPin, Navigation, MessageSquare, Camera, Info, Check, Zap, User, Phone, Trash2, Package } from 'lucide-react';
+import React, { useState } from 'react';
+import { MapPin, MessageSquare, Info, Check, Truck, User, Phone, Trash2, Package, CreditCard } from 'lucide-react';
 import { Order, OrderStatus } from '../types';
+
+const ItemThumbnail: React.FC<{ src?: string; alt: string }> = ({ src, alt }) => {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return (
+      <div className="w-8 h-8 rounded-lg bg-surfaceElevated border border-surfaceHighlight flex items-center justify-center shrink-0 text-textMuted">
+        <Package size={14} />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="w-8 h-8 rounded-lg object-cover border border-surfaceHighlight shrink-0"
+    />
+  );
+};
 
 interface ActiveOrderCardProps {
   order: Order;
@@ -8,14 +28,21 @@ interface ActiveOrderCardProps {
 }
 
 export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onAction }) => {
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+
   const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount);
+    const code = order.currency || 'USD';
+    try {
+      return new Intl.NumberFormat('en-US', { style: 'currency', currency: code }).format(amount);
+    } catch {
+      return `${code} ${amount.toFixed(2)}`;
+    }
   };
 
   const getStepStatus = (step: 'accepted' | 'in_transit' | 'delivered') => {
     const statusOrder = [OrderStatus.ACCEPTED, OrderStatus.IN_TRANSIT, OrderStatus.DELIVERED, OrderStatus.COMPLETED];
     const currentIdx = statusOrder.indexOf(order.status);
-    
+
     let stepIdx = -1;
     if (step === 'accepted') stepIdx = 0;
     if (step === 'in_transit') stepIdx = 1;
@@ -33,14 +60,22 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
 
     return (
       <div className="flex flex-col items-center gap-2">
-        <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300 ${
-          isActive || isCompleted ? 'bg-yellow-400 text-gray-900 shadow-[0_0_15px_rgba(250,204,21,0.4)]' : 'bg-gray-800 text-gray-500 border border-gray-700'
-        }`}>
-          {isCompleted ? <Check size={20} strokeWidth={3} /> : icon}
+        <div
+          className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors duration-150 ${
+            isCompleted
+              ? 'bg-success text-white'
+              : isActive
+              ? 'bg-primary text-white ring-4 ring-primary/20'
+              : 'bg-surfaceElevated text-textMuted border border-surfaceHighlight'
+          }`}
+        >
+          {isCompleted ? <Check size={18} strokeWidth={2.5} /> : icon}
         </div>
-        <span className={`text-[10px] font-bold uppercase tracking-wider ${
-          isActive || isCompleted ? 'text-yellow-400' : 'text-gray-500'
-        }`}>
+        <span
+          className={`text-xs font-medium whitespace-nowrap ${
+            isCompleted ? 'text-success' : isActive ? 'text-primary font-semibold' : 'text-textMuted'
+          }`}
+        >
           {label}
         </span>
       </div>
@@ -56,154 +91,225 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
   const isExpress = order.shipmentMethod === 'envío express';
 
   return (
-    <div className={`rounded-3xl border shadow-2xl overflow-hidden ${isExpress ? 'bg-gradient-to-br from-[#6b5006] via-[#4a390a] to-[#2e240a] border-yellow-500/60 shadow-[0_0_15px_rgba(234,179,8,0.3)]' : 'bg-[#1a222e] border-white/5'}`}>
-      {/* Header */}
-      <div className="p-6 flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 bg-surfaceHighlight rounded-2xl flex items-center justify-center text-primary border border-white/5">
-            <Package size={24} />
+    <article
+      className={`rounded-2xl border p-5 sm:p-6 transition-colors duration-150 flex flex-col justify-between ${
+        isExpress
+          ? 'bg-gradient-to-br from-[#6b5006] via-[#4a390a] to-[#2e240a] border-yellow-500/60 shadow-[0_0_20px_rgba(234,179,8,0.18)]'
+          : 'bg-surface border-surfaceHighlight'
+      }`}
+    >
+      <div>
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4 pb-5 border-b border-surfaceHighlight/80">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div
+              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${
+                isExpress
+                  ? 'bg-yellow-400/15 border-yellow-400/30 text-yellow-300'
+                  : 'bg-surfaceElevated border-surfaceHighlight text-primary'
+              }`}
+            >
+              <Package size={20} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-mono text-textMuted">{order.orderNumber}</span>
+                {isExpress && (
+                  <span className="text-[11px] font-bold text-slate-950 bg-yellow-400 px-2 py-0.5 rounded-md uppercase tracking-wide">
+                    VIP
+                  </span>
+                )}
+              </div>
+              <h3 className="text-base font-bold text-textMain truncate mt-0.5">
+                {order.storeName || 'Comercio Merqba'}
+              </h3>
+            </div>
           </div>
-          <div>
-            <p className="text-yellow-400 text-[10px] font-bold uppercase tracking-[0.2em] mb-0.5">
-              PEDIDO {order.orderNumber}
-              {isExpress && <span className="ml-2 text-[10px] font-bold text-gray-900 bg-yellow-400 px-2 py-0.5 rounded-full uppercase">VIP</span>}
+
+          <div className="text-right shrink-0">
+            <p className="text-xs text-textMuted">Ganancia</p>
+            <p className="text-2xl font-bold font-mono tabular-nums text-success">
+              {formatCurrency(order.earnings)}
             </p>
-            <h3 className="text-white font-bold">{order.storeName || 'Market Central'}</h3>
           </div>
         </div>
-      </div>
 
-      {/* Content */}
-      <div className="px-6 pb-6">
-        <div className="h-px bg-white/5 mb-6" />
-        
-        <div className="flex justify-between items-end mb-8">
-          <div>
-            <p className="text-gray-400 text-xs mb-1">Ganancia estimada</p>
-            <p className="text-[#4ade80] text-3xl font-bold">{formatCurrency(order.earnings)}</p>
-          </div>
-          <button 
-            onClick={(e) => {
-              e.stopPropagation();
-              if(confirm('¿Estás seguro de que deseas cancelar este envío? El pedido volverá a estar disponible para otros repartidores.')) {
-                onAction(order.id, 'cancel');
-              }
-            }}
-            className="flex items-center gap-2 text-red-500 hover:text-red-400 text-xs font-bold uppercase tracking-wider transition-colors"
-          >
-            <Trash2 size={14} />
-            Cancelar envío
-          </button>
+        {/* Cancel / Confirm Inline Bar */}
+        <div className="flex items-center justify-between py-4 gap-3">
+          <span className="text-xs text-textMuted font-medium truncate">
+            {order.distance ? `${order.distance} · ` : ''}
+            {order.shippingMethodTitle || order.weight || 'Envío estándar'}
+          </span>
+
+          {!confirmingCancel ? (
+            <button
+              type="button"
+              onClick={() => setConfirmingCancel(true)}
+              className="min-h-[36px] px-2.5 py-1 rounded-lg flex items-center gap-1.5 text-red-400 hover:text-red-300 hover:bg-red-500/10 text-xs font-semibold transition-colors shrink-0"
+            >
+              <Trash2 size={14} />
+              <span>Cancelar envío</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs text-red-300">¿Liberar pedido?</span>
+              <button
+                type="button"
+                onClick={() => onAction(order.id, 'cancel')}
+                className="px-2.5 py-1 rounded-lg bg-red-500 hover:bg-red-600 text-white text-xs font-semibold transition-colors"
+              >
+                Sí, cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingCancel(false)}
+                className="px-2.5 py-1 rounded-lg bg-surfaceElevated hover:bg-surfaceHighlight text-textMuted text-xs font-medium transition-colors"
+              >
+                No
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Stepper */}
-        <div className="flex justify-between items-center relative mb-8 px-2">
-          <div className="absolute top-5 left-12 right-12 h-[2px] bg-gray-800 -z-0">
-            <div 
-              className="h-full bg-yellow-400 transition-all duration-500" 
-              style={{ width: order.status === OrderStatus.ACCEPTED ? '0%' : order.status === OrderStatus.IN_TRANSIT ? '50%' : '100%' }}
+        <div className="flex justify-between items-center relative my-4 px-2">
+          <div className="absolute top-5 left-12 right-12 h-[2px] bg-surfaceHighlight z-0">
+            <div
+              className="h-full bg-primary transition-all duration-300"
+              style={{
+                width:
+                  order.status === OrderStatus.ACCEPTED
+                    ? '0%'
+                    : order.status === OrderStatus.IN_TRANSIT
+                    ? '50%'
+                    : '100%',
+              }}
             />
           </div>
 
           <div className="relative z-10 flex justify-between w-full">
-            {renderStep('Aceptado', <Check size={20} />, 'accepted')}
-            {renderStep('En camino', <Zap size={20} />, 'in_transit')}
-            {renderStep('Entregado', <Check size={20} />, 'delivered')}
+            {renderStep('Aceptado', <Check size={18} />, 'accepted')}
+            {renderStep('En camino', <Truck size={18} />, 'in_transit')}
+            {renderStep('Entregado', <Check size={18} />, 'delivered')}
           </div>
         </div>
 
         {/* Route Info */}
-        <div className="space-y-6 mb-8">
-          <div className="flex gap-4">
-            <div className="flex flex-col items-center">
-              <div className="w-3 h-3 rounded-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.6)]" />
-              <div className="w-[2px] h-10 border-l-2 border-dashed border-gray-700 my-1" />
+        <div className="space-y-4 my-6">
+          <div className="flex gap-3.5">
+            <div className="flex flex-col items-center pt-1">
+              <div className="w-2.5 h-2.5 rounded-full bg-blue-500 ring-4 ring-blue-500/15 shrink-0" />
+              <div className="w-px flex-1 my-1.5 border-l border-dashed border-surfaceHighlight" />
             </div>
-            <div>
-              <p className="text-gray-500 text-[10px] font-bold uppercase tracking-wider mb-1">RECOGIDA</p>
-              <p className="text-gray-200 text-sm font-medium">{order.pickupAddress}</p>
+            <div className="min-w-0">
+              <p className="text-xs text-textMuted mb-0.5">Recoger en</p>
+              <p className="text-sm text-textMain font-medium leading-snug">{order.pickupAddress}</p>
             </div>
           </div>
 
-          <div className="flex gap-4">
-            <div className="w-3 h-3 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]" />
-            <div>
-              <p className="text-gray-500 text-[10px] font-bold uppercase tracking-wider mb-1">ENTREGA</p>
-              <p className="text-gray-200 text-sm font-medium">{order.deliveryAddress}</p>
+          <div className="flex gap-3.5">
+            <div className="flex flex-col items-center pt-1">
+              <div className="w-2.5 h-2.5 rounded-full bg-primary ring-4 ring-primary/15 shrink-0" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs text-textMuted mb-0.5">Entregar en</p>
+              <p className="text-sm text-textMain font-medium leading-snug">{order.deliveryAddress}</p>
+              {order.deliveryNotes && (
+                <p className="mt-2 bg-black/20 text-amber-200 text-xs px-3 py-2 rounded-xl border border-amber-500/20">
+                  <span className="font-semibold">Nota de entrega:</span> {order.deliveryNotes}
+                </p>
+              )}
             </div>
           </div>
         </div>
 
         {/* Customer Info */}
-        <div className="flex items-center justify-between bg-white/5 p-4 rounded-2xl mb-6 border border-white/5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-gray-800 flex items-center justify-center border border-white/10">
-              <User size={20} className="text-gray-400" />
+        <div className="flex items-center justify-between py-3.5 border-t border-surfaceHighlight/80">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-surfaceElevated border border-surfaceHighlight flex items-center justify-center shrink-0">
+              <User size={16} className="text-textMuted" />
             </div>
-            <div>
-              <p className="text-sm font-bold text-white">{order.customer.name}</p>
-              <p className="text-xs text-gray-500">Cliente</p>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-textMain truncate">{order.customer.name}</p>
+              <p className="text-xs text-textMuted truncate">{order.customer.email || 'Cliente'}</p>
             </div>
           </div>
-          <a href={`tel:${order.customer.phone}`} className="w-10 h-10 rounded-full bg-yellow-400/10 flex items-center justify-center text-yellow-400 border border-yellow-400/20">
-            <Phone size={18} />
+          <a
+            href={`tel:${order.customer.phone}`}
+            aria-label={`Llamar a ${order.customer.name}`}
+            className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary hover:bg-primary hover:text-white transition-colors shrink-0"
+          >
+            <Phone size={16} />
           </a>
         </div>
 
-        {/* Products */}
-        <div className="space-y-3 mb-8">
-          <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">PRODUCTOS</p>
+        {/* Products & Summary */}
+        <div className="py-3.5 border-t border-surfaceHighlight/80 space-y-2.5">
+          <p className="text-xs font-semibold text-textMuted">Productos del pedido</p>
           <div className="space-y-2">
             {order.items.map((item) => (
-              <div key={item.id} className="flex justify-between items-center text-sm">
-                <span className="text-gray-300 font-medium">{item.quantity}x {item.name}</span>
-                <span className="text-gray-500 font-mono">${item.price.toFixed(2)}</span>
+              <div key={item.id} className="flex justify-between items-center text-sm gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {item.image && <ItemThumbnail src={item.image} alt={item.name} />}
+                  <span className="text-textMain truncate">
+                    {item.quantity}x {item.name}
+                  </span>
+                </div>
+                <span className="text-textMuted font-mono tabular-nums shrink-0">
+                  {formatCurrency(item.price)}
+                </span>
               </div>
             ))}
           </div>
-        </div>
 
-        {/* Info Box */}
-        <div className="bg-blue-500/10 border border-blue-500/20 rounded-xl p-4 flex gap-3 mb-8">
-          <Info size={20} className="text-blue-400 shrink-0" />
-          <p className="text-blue-200/80 text-[11px] leading-relaxed">
-            El saldo se añadirá a tu cuenta una vez el cliente confirme la recepción del pedido (Estado: Completado).
-          </p>
-        </div>
-
-        {/* Actions */}
-        <div className="space-y-3">
-          <button 
-            onClick={(e) => {
-              e.stopPropagation();
-              onAction(order.id, 'next_status');
-            }}
-            className="w-full bg-yellow-400 hover:bg-yellow-500 text-gray-900 font-bold py-4 rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-yellow-400/10"
-          >
-            {order.status === OrderStatus.IN_TRANSIT ? 'Finalizar Entrega' : 'Siguiente Paso'}
-          </button>
-
-          <div className="grid grid-cols-2 gap-3">
-            <button 
-              onClick={handleWhatsApp}
-              className="bg-gray-800 hover:bg-gray-700 text-white font-semibold py-3.5 rounded-2xl flex items-center justify-center gap-2 transition-colors border border-white/5"
-            >
-              <MessageSquare size={18} className="text-gray-400" />
-              Chat
-            </button>
-            <button 
-              onClick={(e) => {
-                e.stopPropagation();
-                onAction(order.id, 'map');
-              }}
-              className="bg-gray-800 hover:bg-gray-700 text-white font-semibold py-3.5 rounded-2xl flex items-center justify-center gap-2 transition-colors border border-white/5"
-            >
-              <MapPin size={18} className="text-gray-400" />
-              Mapa
-            </button>
+          <div className="pt-2.5 border-t border-surfaceHighlight/60 flex items-center justify-between text-xs gap-3">
+            <span className="inline-flex items-center gap-1.5 text-textMuted truncate">
+              <CreditCard size={13} className="shrink-0" />
+              <span className="truncate">{order.paymentMethod || 'Método no especificado'}</span>
+            </span>
+            <span className="text-textMain font-mono tabular-nums shrink-0">
+              Total: <strong className="font-semibold">{formatCurrency(order.orderTotal)}</strong>
+            </span>
           </div>
         </div>
       </div>
-    </div>
+
+      {/* Info & Actions */}
+      <div className="pt-4 border-t border-surfaceHighlight/80 space-y-3">
+        <div className="bg-surfaceElevated/70 border border-surfaceHighlight rounded-xl px-3.5 py-2.5 flex items-start gap-2.5">
+          <Info size={16} className="text-blue-400 shrink-0 mt-0.5" />
+          <p className="text-xs text-textMuted leading-relaxed">
+            El saldo se acreditará automáticamente cuando el cliente confirme la entrega.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onAction(order.id, 'next_status')}
+          className="w-full min-h-[46px] bg-primary hover:bg-primaryHover text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors active:scale-[0.99]"
+        >
+          {order.status === OrderStatus.IN_TRANSIT ? 'Finalizar Entrega' : 'Iniciar Recorrido'}
+        </button>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={handleWhatsApp}
+            className="min-h-[44px] bg-surfaceElevated hover:bg-surfaceHighlight text-textMain font-medium text-sm rounded-xl flex items-center justify-center gap-2 transition-colors border border-surfaceHighlight"
+          >
+            <MessageSquare size={16} className="text-textMuted" />
+            <span>Chat</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onAction(order.id, 'map')}
+            className="min-h-[44px] bg-surfaceElevated hover:bg-surfaceHighlight text-textMain font-medium text-sm rounded-xl flex items-center justify-center gap-2 transition-colors border border-surfaceHighlight"
+          >
+            <MapPin size={16} className="text-textMuted" />
+            <span>Mapa</span>
+          </button>
+        </div>
+      </div>
+    </article>
   );
 };

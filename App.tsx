@@ -1,93 +1,191 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { HashRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import React, { useState, useMemo, useEffect } from 'react';
+import { HashRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { BottomNav } from './components/BottomNav';
 import { Sidebar } from './components/Sidebar';
 import { OrderCard } from './components/OrderCard';
+import { ActiveOrderCard } from './components/ActiveOrderCard';
 import { MOCK_DRIVER, MOCK_ORDERS, MOCK_TRANSACTIONS } from './services/mockData';
+import { fetchPedidosFromSupabase, isSupabaseConfigured, updatePedidoStatusInSupabase } from './services/pedidosMapper';
 import { DriverProfile, Order, OrderStatus, Transaction } from './types';
-import { Filter, RefreshCw, Star, LogOut, ChevronRight, Settings, Trash2, Map, DollarSign, ArrowUpRight, TrendingUp, TrendingDown, Wallet, Clock, Box, Package, X, Search, Menu, MapPin, Navigation, Eye, EyeOff, Mail, Lock, Smartphone, User, RotateCcw, ArrowLeft, Camera, CheckCircle2, Bike, Car, Truck, Bell, Plus } from 'lucide-react';
+import {
+  Filter,
+  RefreshCw,
+  Star,
+  LogOut,
+  ChevronRight,
+  Trash2,
+  Map,
+  DollarSign,
+  ArrowUpRight,
+  TrendingUp,
+  TrendingDown,
+  Wallet,
+  Clock,
+  Box,
+  Package,
+  X,
+  Search,
+  Menu,
+  MapPin,
+  Navigation,
+  Eye,
+  EyeOff,
+  Mail,
+  Lock,
+  Smartphone,
+  User,
+  RotateCcw,
+  ArrowLeft,
+  Camera,
+  CheckCircle2,
+  Bike,
+  Building2,
+  CreditCard,
+  AlertCircle,
+} from 'lucide-react';
 import { getUnifiedRouteUrl } from './utils/maps';
 import { CUBA_GEOGRAPHY } from './constants/cuba';
-import { ActiveOrderCard } from './components/ActiveOrderCard';
 
-// --- State Management Simulation (Hook) ---
-// In a real app, this would be Zustand or Redux
+// --- State Management Hook ---
 const useAppStore = () => {
   const [driver, setDriver] = useState<DriverProfile>(MOCK_DRIVER);
   const [orders, setOrders] = useState<Order[]>(MOCK_ORDERS);
   const [transactions, setTransactions] = useState<Transaction[]>(MOCK_TRANSACTIONS);
   const [loading, setLoading] = useState(false);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
 
-  // Derive active orders
-  const activeOrders = orders.filter(o => 
+  const showToast = (message: string, type: 'success' | 'info' | 'error' = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => {
+      setToast((curr) => (curr?.message === message ? null : curr));
+    }, 3200);
+  };
+
+  // Derive active, available, and history orders
+  const activeOrders = orders.filter((o) =>
     [OrderStatus.ACCEPTED, OrderStatus.IN_TRANSIT].includes(o.status)
   );
 
-  const availableOrders = orders.filter(o => o.status === OrderStatus.PENDING);
-  const historyOrders = orders.filter(o => [OrderStatus.DELIVERED, OrderStatus.COMPLETED, OrderStatus.CANCELLED].includes(o.status));
+  const availableOrders = orders.filter((o) => o.status === OrderStatus.PENDING);
+  const historyOrders = orders.filter((o) =>
+    [OrderStatus.DELIVERED, OrderStatus.COMPLETED, OrderStatus.CANCELLED].includes(o.status)
+  );
 
-  const refreshOrders = () => {
+  useEffect(() => {
+    let active = true;
+    const syncPedidos = () => {
+      fetchPedidosFromSupabase()
+        .then((liveOrders) => {
+          if (active && liveOrders !== null) {
+            setOrders(liveOrders);
+          }
+        })
+        .catch(() => {
+          // Keep current orders if Supabase REST is unreachable or RLS blocks reads
+        });
+    };
+
+    syncPedidos();
+    const interval = isSupabaseConfigured() ? setInterval(syncPedidos, 30000) : null;
+
+    return () => {
+      active = false;
+      if (interval) clearInterval(interval);
+    };
+  }, []);
+
+  const refreshOrders = async () => {
     setLoading(true);
-    setTimeout(() => setLoading(false), 800); // Simulate network delay
+    try {
+      const liveOrders = await fetchPedidosFromSupabase();
+      if (liveOrders !== null) {
+        setOrders(liveOrders);
+      }
+      showToast('Lista de pedidos actualizada.', 'info');
+    } catch {
+      showToast('No se pudo leer la tabla Pedidos en Supabase (revisa URL, clave o políticas RLS).', 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const acceptOrder = (orderId: string) => {
-    setOrders(prev => prev.map(o => 
-      o.id === orderId ? { ...o, status: OrderStatus.ACCEPTED } : o
-    ));
+    const target = orders.find((o) => o.id === orderId);
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, status: OrderStatus.ACCEPTED } : o))
+    );
+    updatePedidoStatusInSupabase(orderId, OrderStatus.ACCEPTED).catch(() => {
+      showToast('Cambio guardado localmente; no se pudo actualizar en Supabase (revisa RLS).', 'error');
+    });
+    if (target) {
+      showToast(`Pedido ${target.orderNumber} aceptado.`);
+    }
   };
 
   const cancelOrder = (orderId: string) => {
-    setOrders(prev => prev.map(o => 
-      o.id === orderId ? { ...o, status: OrderStatus.PENDING } : o
-    ));
+    const target = orders.find((o) => o.id === orderId);
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, status: OrderStatus.PENDING } : o))
+    );
+    updatePedidoStatusInSupabase(orderId, OrderStatus.PENDING).catch(() => {
+      showToast('Cambio guardado localmente; no se pudo actualizar en Supabase (revisa RLS).', 'error');
+    });
+    if (target) {
+      showToast(`Pedido ${target.orderNumber} liberado y devuelto a disponibles.`, 'info');
+    }
   };
 
   const updateOrderStatus = (orderId: string, newStatus: OrderStatus) => {
-    setOrders(prev => {
-      const updated = prev.map(o => {
+    updatePedidoStatusInSupabase(orderId, newStatus).catch(() => {
+      showToast('Estado actualizado localmente; no se pudo guardar en Supabase (revisa RLS).', 'error');
+    });
+    setOrders((prev) =>
+      prev.map((o) => {
         if (o.id === orderId) {
-          // If moving to COMPLETED, add to transactions and balance
           if (newStatus === OrderStatus.COMPLETED && o.status !== OrderStatus.COMPLETED) {
-             const newTx: Transaction = {
-               id: `t-${Date.now()}`,
-               type: 'earning',
-               amount: o.earnings,
-               status: 'completed',
-               date: new Date().toISOString(),
-               orderId: o.orderNumber
-             };
-             setTransactions(curr => [newTx, ...curr]);
-             setDriver(d => ({ 
-               ...d, 
-               balance: d.balance + o.earnings,
-               totalEarned: d.totalEarned + o.earnings
-             }));
+            const newTx: Transaction = {
+              id: `t-${Date.now()}`,
+              type: 'earning',
+              amount: o.earnings,
+              status: 'completed',
+              date: new Date().toISOString(),
+              orderId: o.orderNumber,
+            };
+            setTransactions((curr) => [newTx, ...curr]);
+            setDriver((d) => ({
+              ...d,
+              balance: d.balance + o.earnings,
+              totalEarned: d.totalEarned + o.earnings,
+              totalDeliveries: d.totalDeliveries + 1,
+            }));
+            showToast(`+${o.earnings.toFixed(2)} ${o.currency || 'USD'} acreditados por pedido ${o.orderNumber}.`);
+          } else if (newStatus === OrderStatus.DELIVERED) {
+            showToast(`Pedido ${o.orderNumber} entregado y movido al historial.`);
+          } else if (newStatus === OrderStatus.IN_TRANSIT) {
+            showToast(`Pedido ${o.orderNumber} en camino.`);
           }
           return { ...o, status: newStatus };
         }
         return o;
-      });
-      return updated;
-    });
+      })
+    );
   };
-  
-  // Withdraw Funds
+
   const requestWithdrawal = () => {
-    if (driver.balance <= 0) return;
-    
+    if (driver.balance < 10) return;
+
     const amount = driver.balance;
     const newTx: Transaction = {
       id: `wd-${Date.now()}`,
       type: 'withdrawal',
-      amount: amount,
+      amount,
       status: 'pending',
-      date: new Date().toISOString()
+      date: new Date().toISOString(),
     };
-    
-    setTransactions(curr => [newTx, ...curr]);
-    setDriver(d => ({ ...d, balance: 0 }));
-    alert('Solicitud de retiro enviada correctamente.');
+
+    setTransactions((curr) => [newTx, ...curr]);
+    setDriver((d) => ({ ...d, balance: 0 }));
+    showToast(`Solicitud de retiro por $${amount.toFixed(2)} enviada.`);
   };
 
   return {
@@ -98,14 +196,120 @@ const useAppStore = () => {
     historyOrders,
     transactions,
     loading,
+    toast,
+    showToast,
+    clearToast: () => setToast(null),
     refreshOrders,
     acceptOrder,
     cancelOrder,
     updateOrderStatus,
     requestWithdrawal,
     setDriver,
-    updateDriver: (data: Partial<DriverProfile>) => setDriver(prev => ({ ...prev, ...data }))
+    updateDriver: (data: Partial<DriverProfile>) => setDriver((prev) => ({ ...prev, ...data })),
   };
+};
+
+// --- Shared UI Primitives ---
+
+const PageShell = ({ children }: { children: React.ReactNode }) => (
+  <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 pb-24 md:pb-10">
+    {children}
+  </div>
+);
+
+const PageHeader = ({
+  title,
+  subtitle,
+  actions,
+}: {
+  title: string;
+  subtitle?: string;
+  actions?: React.ReactNode;
+}) => (
+  <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+    <div>
+      <h1 className="text-2xl sm:text-3xl font-bold text-textMain tracking-tight">{title}</h1>
+      {subtitle && <p className="text-sm text-textMuted mt-1">{subtitle}</p>}
+    </div>
+    {actions && <div className="flex items-center gap-3 shrink-0">{actions}</div>}
+  </header>
+);
+
+const DriverAvatar = ({ src, name, sizeClass = 'w-10 h-10' }: { src?: string; name: string; sizeClass?: string }) => {
+  const [imgError, setImgError] = useState(false);
+  const initials = name
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  return (
+    <div
+      className={`${sizeClass} rounded-full bg-surfaceElevated border border-surfaceHighlight overflow-hidden flex items-center justify-center shrink-0`}
+    >
+      {src && !imgError ? (
+        <img
+          src={src}
+          alt={name}
+          referrerPolicy="no-referrer"
+          onError={() => setImgError(true)}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <span className="text-xs font-bold text-primary">{initials}</span>
+      )}
+    </div>
+  );
+};
+
+const ConfirmModal = ({
+  isOpen,
+  title,
+  message,
+  confirmLabel = 'Confirmar',
+  confirmVariant = 'primary',
+  onConfirm,
+  onCancel,
+}: {
+  isOpen: boolean;
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  confirmVariant?: 'primary' | 'danger';
+  onConfirm: () => void;
+  onCancel: () => void;
+}) => {
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+      <div className="bg-surface border border-surfaceHighlight w-full max-w-md rounded-2xl p-6 shadow-2xl">
+        <h2 className="text-lg font-bold text-textMain mb-2">{title}</h2>
+        <p className="text-sm text-textMuted leading-relaxed mb-6">{message}</p>
+        <div className="flex items-center justify-end gap-3">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="min-h-[42px] px-5 py-2 rounded-xl text-sm font-medium text-textMuted hover:text-textMain hover:bg-surfaceElevated transition-colors"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className={`min-h-[42px] px-5 py-2 rounded-xl text-sm font-semibold text-white transition-colors ${
+              confirmVariant === 'danger'
+                ? 'bg-red-600 hover:bg-red-700'
+                : 'bg-primary hover:bg-primaryHover'
+            }`}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 };
 
 // --- Pages ---
@@ -113,27 +317,26 @@ const useAppStore = () => {
 // 1. Dashboard (Available Orders)
 const Dashboard = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
   const [showFilters, setShowFilters] = useState(false);
-  
+  const [pendingAcceptOrder, setPendingAcceptOrder] = useState<Order | null>(null);
+
   // Advanced Filter States
   const [searchQuery, setSearchQuery] = useState('');
   const [minEarnings, setMinEarnings] = useState('');
   const [maxEarnings, setMaxEarnings] = useState('');
-  const [minWeight, setMinWeight] = useState('');
-  const [maxWeight, setMaxWeight] = useState('');
+  const [shippingFilter, setShippingFilter] = useState<'all' | 'standard' | 'express'>('all');
   const [selectedZones, setSelectedZones] = useState<string[]>([]);
 
-  // Get unique zones from available orders
   const uniqueZones = useMemo(() => {
     const zones = new Set<string>();
-    store.availableOrders.forEach(o => {
+    store.availableOrders.forEach((o) => {
       if (o.zone) zones.add(o.zone);
     });
     return Array.from(zones).sort();
   }, [store.availableOrders]);
 
   const toggleZone = (zone: string) => {
-    setSelectedZones(prev => 
-      prev.includes(zone) ? prev.filter(z => z !== zone) : [...prev, zone]
+    setSelectedZones((prev) =>
+      prev.includes(zone) ? prev.filter((z) => z !== zone) : [...prev, zone]
     );
   };
 
@@ -141,133 +344,190 @@ const Dashboard = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
     setSearchQuery('');
     setMinEarnings('');
     setMaxEarnings('');
-    setMinWeight('');
-    setMaxWeight('');
+    setShippingFilter('all');
     setSelectedZones([]);
   };
 
   const filteredOrders = useMemo(() => {
-    return store.availableOrders.filter(order => {
-      // 0. Pre-filter by Driver's Operating Zones (if set)
+    return store.availableOrders.filter((order) => {
       if (store.driver.operatingZones) {
         const { pickupMunicipalities, deliveryMunicipalities } = store.driver.operatingZones;
-        
-        const matchesPickup = pickupMunicipalities.length === 0 || 
+
+        const matchesPickup =
+          pickupMunicipalities.length === 0 ||
           (order.pickupMunicipality && pickupMunicipalities.includes(order.pickupMunicipality));
-        
-        const matchesDelivery = deliveryMunicipalities.length === 0 || 
+
+        const matchesDelivery =
+          deliveryMunicipalities.length === 0 ||
           (order.deliveryMunicipality && deliveryMunicipalities.includes(order.deliveryMunicipality));
 
         if (!matchesPickup || !matchesDelivery) return false;
       }
 
-      // 1. Text Search (Master Search)
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
-        const matchesText = 
+        const matchesText =
           order.orderNumber.toLowerCase().includes(q) ||
           order.pickupAddress.toLowerCase().includes(q) ||
           order.deliveryAddress.toLowerCase().includes(q) ||
           order.customer.name.toLowerCase().includes(q) ||
-          (order.zone && order.zone.toLowerCase().includes(q));
-        
+          (order.storeName && order.storeName.toLowerCase().includes(q)) ||
+          (order.zone && order.zone.toLowerCase().includes(q)) ||
+          (order.paymentMethod && order.paymentMethod.toLowerCase().includes(q)) ||
+          (order.shippingMethodTitle && order.shippingMethodTitle.toLowerCase().includes(q)) ||
+          order.items.some((item) => item.name.toLowerCase().includes(q));
+
         if (!matchesText) return false;
       }
 
-      // 2. Filter by Zone
       if (selectedZones.length > 0 && (!order.zone || !selectedZones.includes(order.zone))) {
         return false;
       }
 
-      // 3. Filter by Earnings
       if (minEarnings && order.earnings < parseFloat(minEarnings)) return false;
       if (maxEarnings && order.earnings > parseFloat(maxEarnings)) return false;
 
-      // 4. Filter by Weight (Convert order kg to lb for comparison)
-      // 1 kg = 2.20462 lbs
-      const weightVal = parseFloat(order.weight || '0');
-      const weightInLbs = weightVal * 2.20462;
-      
-      if (minWeight && weightInLbs < parseFloat(minWeight)) return false;
-      if (maxWeight && weightInLbs > parseFloat(maxWeight)) return false;
+      if (shippingFilter === 'express' && order.shipmentMethod !== 'envío express') return false;
+      if (shippingFilter === 'standard' && order.shipmentMethod === 'envío express') return false;
 
       return true;
     });
-  }, [store.availableOrders, searchQuery, selectedZones, minEarnings, maxEarnings, minWeight, maxWeight]);
+  }, [
+    store.availableOrders,
+    store.driver.operatingZones,
+    searchQuery,
+    selectedZones,
+    minEarnings,
+    maxEarnings,
+    shippingFilter,
+  ]);
 
-  const hasActiveFilters = searchQuery || minEarnings || maxEarnings || minWeight || maxWeight || selectedZones.length > 0;
+  const hasActiveFilters = Boolean(
+    searchQuery || minEarnings || maxEarnings || shippingFilter !== 'all' || selectedZones.length > 0
+  );
+
+  const weeklyProgress = Math.min(100, Math.round((store.driver.balance / 500) * 100));
+
+  const zoneSummary = useMemo(() => {
+    const pCount = store.driver.operatingZones?.pickupMunicipalities.length || 0;
+    const dCount = store.driver.operatingZones?.deliveryMunicipalities.length || 0;
+    if (pCount === 0 && dCount === 0) return 'Todo el país';
+    return `${pCount || 'Todos'} recogida · ${dCount || 'Todas'} entrega`;
+  }, [store.driver.operatingZones]);
 
   return (
-    <div className="p-4 md:p-8 pb-24 md:pb-8 max-w-7xl mx-auto">
-      {/* Header */}
-      <header className="flex justify-between items-center mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-white">Merqba Delivery</h1>
-          <p className="text-textMuted text-sm">Hola de nuevo, {store.driver.name.split(' ')[0]}</p>
-        </div>
-        <div className="w-10 h-10 rounded-full bg-surfaceHighlight overflow-hidden border border-gray-600 md:hidden">
-           <img src={store.driver.avatar} alt="Profile" className="w-full h-full object-cover" />
-        </div>
-      </header>
+    <PageShell>
+      <PageHeader
+        title="Pedidos Disponibles"
+        subtitle={`Hola, ${store.driver.name.split(' ')[0]} · Zona activa: ${zoneSummary}`}
+        actions={
+          <button
+            type="button"
+            onClick={() => (window.location.hash = '#/profile')}
+            aria-label="Ir a tu perfil"
+            className="md:hidden rounded-full"
+          >
+            <DriverAvatar src={store.driver.avatar} name={store.driver.name} sizeClass="w-10 h-10" />
+          </button>
+        }
+      />
 
-      {/* Summary Stats */}
-      <div className="bg-primary rounded-xl p-4 md:p-6 mb-6 text-white shadow-lg shadow-orange-900/20 relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex-1">
-             <div className="flex justify-between items-start mb-2 md:mb-4">
-                <div>
-                  <p className="text-orange-100 text-xs md:text-sm font-medium">Balance disponible</p>
-                  <h2 className="text-3xl md:text-4xl font-bold">${store.driver.balance.toFixed(2)}</h2>
-                </div>
-                <span className="bg-white/20 px-2 py-1 rounded text-xs backdrop-blur-sm">En línea</span>
-             </div>
-             <div className="w-full bg-black/20 rounded-full h-1.5 mb-1 max-w-md">
-               <div className="bg-white h-1.5 rounded-full" style={{ width: '45%' }}></div>
-             </div>
-             <div className="flex justify-between text-[10px] md:text-xs text-orange-100 opacity-80 max-w-md">
-               <span>Progreso semanal</span>
-               <span>Meta: $500</span>
-             </div>
+      {/* Unified KPI Strip */}
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+        <div className="bg-surface border border-surfaceHighlight rounded-2xl p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-medium text-textMuted">Balance disponible</span>
+            <span className="text-xs font-medium text-success">En línea</span>
           </div>
-          <div className="hidden md:block">
-             {/* Desktop decoration or additional stats could go here */}
+          <p className="text-3xl font-bold font-mono tabular-nums text-textMain mb-3">
+            ${store.driver.balance.toFixed(2)} <span className="text-xs font-sans font-medium text-textMuted">USD</span>
+          </p>
+          <div>
+            <div className="w-full bg-surfaceElevated rounded-full h-1.5 mb-1.5 overflow-hidden">
+              <div
+                className="bg-primary h-full rounded-full transition-all duration-300"
+                style={{ width: `${Math.max(4, weeklyProgress)}%` }}
+              />
+            </div>
+            <div className="flex justify-between text-xs text-textMuted tabular-nums">
+              <span>Progreso semanal</span>
+              <span>Meta: $500</span>
+            </div>
           </div>
         </div>
-        {/* Decor */}
-        <div className="absolute -right-4 -bottom-4 w-32 h-32 bg-white/10 rounded-full blur-2xl"></div>
-      </div>
 
-      {/* Filters & Search Bar */}
+        <button
+          type="button"
+          onClick={() => (window.location.hash = '#/my-orders')}
+          className="bg-surface hover:bg-surfaceElevated/70 border border-surfaceHighlight rounded-2xl p-5 text-left transition-colors duration-150 flex flex-col justify-between"
+        >
+          <div className="flex items-center justify-between w-full mb-3">
+            <span className="text-xs font-medium text-textMuted">Entregas en curso</span>
+            <ChevronRight size={16} className="text-textMuted" />
+          </div>
+          <div>
+            <p className="text-3xl font-bold font-mono tabular-nums text-primary">
+              {store.activeOrders.length}
+            </p>
+            <p className="text-xs text-textMuted mt-1">
+              {store.activeOrders.length === 1 ? 'Pedido activo ahora' : 'Pedidos activos ahora'}
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => (window.location.hash = '#/profile')}
+          className="bg-surface hover:bg-surfaceElevated/70 border border-surfaceHighlight rounded-2xl p-5 text-left transition-colors duration-150 flex flex-col justify-between"
+        >
+          <div className="flex items-center justify-between w-full mb-3">
+            <span className="text-xs font-medium text-textMuted">Cobertura operativa</span>
+            <MapPin size={16} className="text-primary" />
+          </div>
+          <div>
+            <p className="text-lg font-semibold text-textMain truncate">{zoneSummary}</p>
+            <p className="text-xs text-primary font-medium mt-1">Configurar municipios</p>
+          </div>
+        </button>
+      </section>
+
+      {/* Search & Controls */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-        {/* Master Search */}
         <div className="relative flex-1 max-w-lg">
-           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-           <input 
-             type="text" 
-             placeholder="Buscar por #orden, dirección, cliente..." 
-             value={searchQuery}
-             onChange={(e) => setSearchQuery(e.target.value)}
-             className="w-full bg-surface border border-surfaceHighlight rounded-xl pl-10 pr-4 py-3 text-sm text-white focus:outline-none focus:border-primary transition-colors shadow-sm"
-           />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+          <input
+            type="text"
+            placeholder="Buscar por orden, comercio, producto, pago o cliente..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full min-h-[44px] bg-surface border border-surfaceHighlight rounded-xl pl-10 pr-4 py-2.5 text-sm text-textMain placeholder:text-textMuted/70 focus:outline-none focus:border-primary transition-colors"
+          />
         </div>
 
         <div className="flex items-center justify-between md:justify-end gap-3">
-          <span className="text-sm font-medium text-textMuted whitespace-nowrap">
-             {filteredOrders.length} disponibles
+          <span className="text-sm font-medium text-textMuted font-mono tabular-nums whitespace-nowrap">
+            {filteredOrders.length} disponibles
           </span>
           <div className="flex gap-2">
-            <button 
+            <button
+              type="button"
               onClick={() => setShowFilters(!showFilters)}
-              className={`p-3 rounded-xl transition-all flex items-center gap-2 ${showFilters || hasActiveFilters ? 'bg-primary text-white shadow-lg shadow-orange-900/20' : 'bg-surface border border-surfaceHighlight text-textMuted hover:text-white hover:border-gray-600'}`}
+              className={`min-h-[44px] px-4 rounded-xl transition-colors flex items-center gap-2 text-sm font-medium whitespace-nowrap ${
+                showFilters || hasActiveFilters
+                  ? 'bg-primary text-white'
+                  : 'bg-surface border border-surfaceHighlight text-textMuted hover:text-textMain hover:bg-surfaceElevated'
+              }`}
             >
-              <Filter size={18} />
-              <span className="hidden md:inline text-sm font-medium">Filtros</span>
+              <Filter size={16} />
+              <span>Filtros</span>
             </button>
-            <button 
-              onClick={store.refreshOrders} 
-              className={`p-3 bg-surface border border-surfaceHighlight rounded-xl text-textMuted hover:text-white hover:border-gray-600 transition-colors ${store.loading ? 'animate-spin' : ''}`}
+            <button
+              type="button"
+              onClick={store.refreshOrders}
+              aria-label="Actualizar pedidos"
+              className="min-h-[44px] min-w-[44px] bg-surface border border-surfaceHighlight rounded-xl text-textMuted hover:text-textMain hover:bg-surfaceElevated transition-colors flex items-center justify-center"
             >
-              <RefreshCw size={18} />
+              <RefreshCw size={16} className={store.loading ? 'animate-spin text-primary' : ''} />
             </button>
           </div>
         </div>
@@ -275,115 +535,148 @@ const Dashboard = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
 
       {/* Filter Panel */}
       {showFilters && (
-        <div className="mb-6 bg-surface border border-surfaceHighlight rounded-xl p-4 animate-in slide-in-from-top-2">
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="font-medium text-white flex items-center gap-2"><Filter size={16} /> Filtros Avanzados</h3>
-            <button onClick={clearFilters} className="text-xs text-primary hover:underline">Limpiar todo</button>
+        <div className="mb-6 bg-surface border border-surfaceHighlight rounded-2xl p-5">
+          <div className="flex justify-between items-center mb-5 pb-3 border-b border-surfaceHighlight">
+            <h3 className="text-sm font-semibold text-textMain flex items-center gap-2">
+              <Filter size={16} className="text-primary" />
+              <span>Filtros avanzados</span>
+            </h3>
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="text-xs font-semibold text-primary hover:underline"
+            >
+              Limpiar todo
+            </button>
           </div>
-          
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {/* Earnings */}
             <div>
-              <label className="text-xs text-textMuted mb-2 block font-medium">Rango de Ganancia (USD)</label>
+              <label className="text-xs text-textMuted mb-2 block font-medium">Rango de ganancia (USD)</label>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
-                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-textMuted text-xs">$</span>
-                   <input 
-                     type="number" 
-                     placeholder="Min"
-                     value={minEarnings}
-                     onChange={e => setMinEarnings(e.target.value)}
-                     className="w-full bg-surfaceHighlight border border-gray-700 rounded-lg py-2 pl-6 pr-2 text-sm text-white focus:border-primary focus:outline-none"
-                   />
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-textMuted text-xs font-mono">$</span>
+                  <input
+                    type="number"
+                    placeholder="Mín"
+                    value={minEarnings}
+                    onChange={(e) => setMinEarnings(e.target.value)}
+                    className="w-full min-h-[40px] bg-surfaceElevated border border-surfaceHighlight rounded-xl py-2 pl-7 pr-3 text-sm font-mono tabular-nums text-textMain focus:border-primary focus:outline-none"
+                  />
                 </div>
                 <span className="text-textMuted">-</span>
                 <div className="relative flex-1">
-                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-textMuted text-xs">$</span>
-                   <input 
-                     type="number" 
-                     placeholder="Max"
-                     value={maxEarnings}
-                     onChange={e => setMaxEarnings(e.target.value)}
-                     className="w-full bg-surfaceHighlight border border-gray-700 rounded-lg py-2 pl-6 pr-2 text-sm text-white focus:border-primary focus:outline-none"
-                   />
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-textMuted text-xs font-mono">$</span>
+                  <input
+                    type="number"
+                    placeholder="Máx"
+                    value={maxEarnings}
+                    onChange={(e) => setMaxEarnings(e.target.value)}
+                    className="w-full min-h-[40px] bg-surfaceElevated border border-surfaceHighlight rounded-xl py-2 pl-7 pr-3 text-sm font-mono tabular-nums text-textMain focus:border-primary focus:outline-none"
+                  />
                 </div>
               </div>
             </div>
 
-            {/* Weight */}
             <div>
-              <label className="text-xs text-textMuted mb-2 block font-medium">Rango de Peso (Lb)</label>
+              <label className="text-xs text-textMuted mb-2 block font-medium">Tipo de envío</label>
               <div className="flex items-center gap-2">
-                <input 
-                   type="number" 
-                   placeholder="Min"
-                   value={minWeight}
-                   onChange={e => setMinWeight(e.target.value)}
-                   className="w-full bg-surfaceHighlight border border-gray-700 rounded-lg p-2 text-sm text-white focus:border-primary focus:outline-none"
-                 />
-                <span className="text-textMuted">-</span>
-                <input 
-                   type="number" 
-                   placeholder="Max"
-                   value={maxWeight}
-                   onChange={e => setMaxWeight(e.target.value)}
-                   className="w-full bg-surfaceHighlight border border-gray-700 rounded-lg p-2 text-sm text-white focus:border-primary focus:outline-none"
-                 />
+                {[
+                  { id: 'all' as const, label: 'Todos' },
+                  { id: 'standard' as const, label: 'Estándar' },
+                  { id: 'express' as const, label: 'VIP Express' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setShippingFilter(opt.id)}
+                    className={`flex-1 min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                      shippingFilter === opt.id
+                        ? 'bg-primary/15 border-primary text-primary'
+                        : 'bg-surfaceElevated border-surfaceHighlight text-textMuted hover:text-textMain'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Zones */}
             <div>
-              <label className="text-xs text-textMuted mb-2 block font-medium">Zonas de Entrega</label>
+              <label className="text-xs text-textMuted mb-2 block font-medium">Zonas de entrega</label>
               <div className="flex flex-wrap gap-2">
-                {uniqueZones.map(zone => (
+                {uniqueZones.map((zone) => (
                   <button
                     key={zone}
+                    type="button"
                     onClick={() => toggleZone(zone)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                      selectedZones.includes(zone) 
-                        ? 'bg-primary/20 border-primary text-primary' 
-                        : 'bg-surfaceHighlight border-transparent text-textMuted hover:border-gray-600'
+                    className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
+                      selectedZones.includes(zone)
+                        ? 'bg-primary/15 border-primary text-primary'
+                        : 'bg-surfaceElevated border-surfaceHighlight text-textMuted hover:text-textMain'
                     }`}
                   >
                     {zone}
                   </button>
                 ))}
-                {uniqueZones.length === 0 && <span className="text-xs text-textMuted italic">No hay zonas disponibles</span>}
+                {uniqueZones.length === 0 && (
+                  <span className="text-xs text-textMuted">Sin zonas disponibles</span>
+                )}
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* Order List */}
-      <div className="space-y-4 md:space-y-0 md:grid md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 md:gap-4">
-        {filteredOrders.length === 0 ? (
-          <div className="col-span-full text-center py-20 text-textMuted bg-surface/50 rounded-xl border border-dashed border-surfaceHighlight">
-            <Package size={48} className="mx-auto mb-4 opacity-50" />
-            <p className="mb-2">No hay pedidos disponibles.</p>
-            {hasActiveFilters && (
-              <button onClick={clearFilters} className="text-primary text-sm hover:underline">
-                Limpiar filtros
-              </button>
-            )}
+      {/* Order Grid */}
+      {filteredOrders.length === 0 ? (
+        <div className="text-center py-16 px-4 bg-surface/60 rounded-2xl border border-dashed border-surfaceHighlight">
+          <div className="w-12 h-12 rounded-2xl bg-surfaceElevated border border-surfaceHighlight flex items-center justify-center mx-auto mb-4 text-textMuted">
+            <Package size={24} />
           </div>
-        ) : (
-          filteredOrders.map(order => (
-            <OrderCard 
-              key={order.id} 
-              order={order} 
-              onAction={() => {
-                if(window.confirm(`¿Aceptar pedido ${order.orderNumber}?`)) {
-                  store.acceptOrder(order.id);
-                }
-              }}
+          <p className="text-base font-semibold text-textMain mb-1">No hay pedidos disponibles</p>
+          <p className="text-sm text-textMuted mb-5">
+            {hasActiveFilters
+              ? 'Ningún pedido coincide con tus filtros actuales.'
+              : 'No hay solicitudes pendientes en tus zonas operativas en este momento.'}
+          </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="min-h-[42px] px-5 py-2 bg-primary hover:bg-primaryHover text-white text-sm font-semibold rounded-xl transition-colors"
+            >
+              Limpiar filtros
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          {filteredOrders.map((order) => (
+            <OrderCard
+              key={order.id}
+              order={order}
+              onAction={() => setPendingAcceptOrder(order)}
               actionLabel="Aceptar pedido"
             />
-          ))
-        )}
-      </div>
-    </div>
+          ))}
+        </div>
+      )}
+
+      <ConfirmModal
+        isOpen={Boolean(pendingAcceptOrder)}
+        title={`Aceptar pedido ${pendingAcceptOrder?.orderNumber || ''}`}
+        message={`Recogerás en ${pendingAcceptOrder?.pickupAddress} y entregarás en ${pendingAcceptOrder?.deliveryAddress} por una ganancia de ${pendingAcceptOrder ? `${pendingAcceptOrder.earnings.toFixed(2)} ${pendingAcceptOrder.currency || 'USD'}` : ''}.`}
+        confirmLabel="Confirmar y aceptar"
+        onConfirm={() => {
+          if (pendingAcceptOrder) {
+            store.acceptOrder(pendingAcceptOrder.id);
+            setPendingAcceptOrder(null);
+          }
+        }}
+        onCancel={() => setPendingAcceptOrder(null)}
+      />
+    </PageShell>
   );
 };
 
@@ -393,17 +686,17 @@ const MyOrders = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
     let nextStatus: OrderStatus | null = null;
     if (order.status === OrderStatus.ACCEPTED) nextStatus = OrderStatus.IN_TRANSIT;
     else if (order.status === OrderStatus.IN_TRANSIT) nextStatus = OrderStatus.DELIVERED;
-    
+
     if (nextStatus) {
       store.updateOrderStatus(order.id, nextStatus);
     }
   };
 
   const handleUnifyRoute = () => {
-    const launchMaps = (origin: { lat: number, lng: number }) => {
-      const waypoints = store.activeOrders.flatMap(o => [
+    const launchMaps = (origin: { lat: number; lng: number }) => {
+      const waypoints = store.activeOrders.flatMap((o) => [
         { coords: o.pickupCoords, type: 'pickup' as const },
-        { coords: o.deliveryCoords, type: 'delivery' as const }
+        { coords: o.deliveryCoords, type: 'delivery' as const },
       ]);
       const url = getUnifiedRouteUrl(origin, waypoints);
       if (url) window.open(url, '_blank');
@@ -412,11 +705,10 @@ const MyOrders = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (position) => {
-           launchMaps({ lat: position.coords.latitude, lng: position.coords.longitude });
+          launchMaps({ lat: position.coords.latitude, lng: position.coords.longitude });
         },
-        (error) => {
-           console.warn("Geolocation failed", error);
-           launchMaps({ lat: 23.1136, lng: -82.3666 });
+        () => {
+          launchMaps({ lat: 23.1136, lng: -82.3666 });
         }
       );
     } else {
@@ -425,225 +717,380 @@ const MyOrders = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
   };
 
   return (
-    <div className="p-6 pb-24 max-w-lg mx-auto min-h-screen bg-background">
-       <header className="mb-8 flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-white">Mis Entregas Activas</h1>
-        <button className="relative p-2 text-white/80 hover:text-white transition-colors">
-          <Bell size={24} />
-          <span className="absolute top-2 right-2 w-2.5 h-2.5 bg-[#4ade80] border-2 border-background rounded-full"></span>
-        </button>
-      </header>
+    <PageShell>
+      <PageHeader
+        title="Mis Pedidos Activos"
+        subtitle={`${store.activeOrders.length} ${
+          store.activeOrders.length === 1 ? 'entrega en curso' : 'entregas en curso'
+        }`}
+        actions={
+          store.activeOrders.length > 0 && (
+            <button
+              type="button"
+              onClick={handleUnifyRoute}
+              className="min-h-[44px] px-5 py-2.5 bg-primary hover:bg-primaryHover text-white rounded-xl flex items-center justify-center gap-2 text-sm font-semibold transition-colors whitespace-nowrap"
+            >
+              <Map size={18} />
+              <span>Unificar recorrido</span>
+            </button>
+          )
+        }
+      />
 
-      {store.activeOrders.length > 0 && (
-        <button 
-          onClick={handleUnifyRoute}
-          className="w-full bg-blue-600 hover:bg-blue-700 text-white py-4 rounded-2xl flex items-center justify-center gap-3 mb-8 font-bold transition-all shadow-lg shadow-blue-900/30 active:scale-[0.98]"
-        >
-          <Map size={20} />
-          Unificar recorrido optimizado
-        </button>
+      {store.activeOrders.length === 0 ? (
+        <div className="text-center py-16 px-4 bg-surface/60 rounded-2xl border border-dashed border-surfaceHighlight">
+          <div className="w-12 h-12 rounded-2xl bg-surfaceElevated border border-surfaceHighlight flex items-center justify-center mx-auto mb-4 text-textMuted">
+            <Package size={24} />
+          </div>
+          <p className="text-base font-semibold text-textMain mb-1">No tienes entregas activas</p>
+          <p className="text-sm text-textMuted mb-6">
+            Acepta un pedido desde la pantalla principal para iniciar tu recorrido.
+          </p>
+          <button
+            type="button"
+            onClick={() => (window.location.hash = '#/')}
+            className="min-h-[44px] px-6 py-2.5 bg-primary hover:bg-primaryHover text-white text-sm font-semibold rounded-xl transition-colors"
+          >
+            Explorar pedidos disponibles
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {store.activeOrders.map((order) => (
+            <ActiveOrderCard
+              key={order.id}
+              order={order}
+              onAction={(_, action) => {
+                if (action === 'next_status') handleNextStatus(order);
+                if (action === 'cancel') store.cancelOrder(order.id);
+                if (action === 'map') {
+                  window.open(
+                    `https://www.google.com/maps/dir/?api=1&destination=${order.deliveryCoords.lat},${order.deliveryCoords.lng}`,
+                    '_blank'
+                  );
+                }
+              }}
+            />
+          ))}
+        </div>
       )}
-
-      <div className="space-y-6">
-         {store.activeOrders.length === 0 ? (
-           <div className="flex flex-col items-center justify-center py-20 text-gray-600">
-             <div className="w-20 h-20 bg-gray-800/50 rounded-full flex items-center justify-center mb-6 border border-white/5">
-               <Plus size={32} />
-             </div>
-             <p className="text-sm font-medium">No tienes más entregas activas</p>
-           </div>
-         ) : (
-           <div className="space-y-4">
-             {store.activeOrders.map(order => (
-                <ActiveOrderCard 
-                  key={order.id}
-                  order={order} 
-                  onAction={(id, action) => {
-                    if (action === 'next_status') handleNextStatus(order);
-                    if (action === 'cancel') store.cancelOrder(order.id);
-                    if (action === 'map') {
-                      window.open(`https://www.google.com/maps/dir/?api=1&destination=${order.deliveryCoords.lat},${order.deliveryCoords.lng}`, '_blank');
-                    }
-                  }}
-                />
-             ))}
-           </div>
-         )}
-      </div>
-    </div>
+    </PageShell>
   );
 };
 
 // 3. History
 const History = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
-  return (
-    <div className="p-6 pb-24 max-w-lg mx-auto min-h-screen bg-background">
-      <header className="mb-8 flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-white">Historial de Entregas</h1>
-        <button className="p-2 text-white/80 hover:text-white transition-colors">
-          <Bell size={24} />
-        </button>
-      </header>
+  const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
 
-      <div className="space-y-4">
-        {store.historyOrders.length === 0 ? (
-          <div className="text-center py-20 text-gray-600">
-            <p className="text-sm font-medium">No tienes entregas en el historial</p>
+  const filteredHistory = useMemo(() => {
+    if (statusFilter === 'all') return store.historyOrders;
+    return store.historyOrders.filter((o) => o.status === statusFilter);
+  }, [store.historyOrders, statusFilter]);
+
+  const filterOptions: { id: 'all' | OrderStatus; label: string }[] = [
+    { id: 'all', label: 'Todos' },
+    { id: OrderStatus.DELIVERED, label: 'Entregados' },
+    { id: OrderStatus.COMPLETED, label: 'Completados' },
+    { id: OrderStatus.CANCELLED, label: 'Cancelados' },
+  ];
+
+  return (
+    <PageShell>
+      <PageHeader
+        title="Historial de Entregas"
+        subtitle="Registro de pedidos entregados, completados y cancelados"
+        actions={
+          <div className="flex items-center gap-1 p-1 bg-surface border border-surfaceHighlight rounded-xl overflow-x-auto">
+            {filterOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setStatusFilter(opt.id)}
+                className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  statusFilter === opt.id
+                    ? 'bg-primary text-white'
+                    : 'text-textMuted hover:text-textMain'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
-        ) : (
-          store.historyOrders.map(order => (
-             <OrderCard key={order.id} order={order} onAction={() => {}} variant="compact" />
-          ))
-        )}
-      </div>
-    </div>
+        }
+      />
+
+      {filteredHistory.length === 0 ? (
+        <div className="text-center py-16 px-4 bg-surface/60 rounded-2xl border border-dashed border-surfaceHighlight">
+          <div className="w-12 h-12 rounded-2xl bg-surfaceElevated border border-surfaceHighlight flex items-center justify-center mx-auto mb-4 text-textMuted">
+            <Clock size={24} />
+          </div>
+          <p className="text-base font-semibold text-textMain mb-1">Sin registros en el historial</p>
+          <p className="text-sm text-textMuted mb-6">
+            Aquí aparecerán tus entregas una vez las finalices.
+          </p>
+          <button
+            type="button"
+            onClick={() => (window.location.hash = '#/')}
+            className="min-h-[44px] px-6 py-2.5 bg-primary hover:bg-primaryHover text-white text-sm font-semibold rounded-xl transition-colors"
+          >
+            Ver pedidos disponibles
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          {filteredHistory.map((order) => (
+            <div key={order.id} className="flex flex-col gap-2">
+              <OrderCard order={order} onAction={() => {}} variant="compact" />
+              {order.status === OrderStatus.DELIVERED && (
+                <button
+                  type="button"
+                  onClick={() => store.updateOrderStatus(order.id, OrderStatus.COMPLETED)}
+                  className="min-h-[40px] w-full bg-surfaceElevated hover:bg-success/15 border border-surfaceHighlight hover:border-success/40 text-success text-xs font-semibold rounded-xl transition-colors"
+                >
+                  Confirmar recepción del cliente (Liberar pago)
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </PageShell>
   );
 };
 
 // 4. Earnings (Wallet)
 const Earnings = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
-  const pending = store.transactions.filter(t => t.status === 'pending').reduce((acc, t) => acc + t.amount, 0);
-  const withdrawn = store.transactions.filter(t => t.type === 'withdrawal' && t.status === 'completed').reduce((acc, t) => acc + t.amount, 0);
+  const [txFilter, setTxFilter] = useState<'all' | 'earning' | 'withdrawal'>('all');
+
+  const pending = store.transactions
+    .filter((t) => t.status === 'pending')
+    .reduce((acc, t) => acc + t.amount, 0);
+  const withdrawn = store.transactions
+    .filter((t) => t.type === 'withdrawal' && t.status === 'completed')
+    .reduce((acc, t) => acc + t.amount, 0);
+
+  const filteredTx = useMemo(() => {
+    if (txFilter === 'all') return store.transactions;
+    return store.transactions.filter((t) => t.type === txFilter);
+  }, [store.transactions, txFilter]);
 
   return (
-    <div className="p-4 md:p-8 pb-24 md:pb-8 max-w-5xl mx-auto">
-      <h1 className="text-2xl font-bold text-white mb-6">Pagos y ganancias</h1>
+    <PageShell>
+      <PageHeader
+        title="Pagos y Ganancias"
+        subtitle="Control de ingresos, balance disponible y retiros a tu tarjeta"
+      />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mb-8">
         {/* Main Balance Card */}
-        <div className="bg-success rounded-xl p-6 text-white shadow-lg relative overflow-hidden h-full flex flex-col justify-between">
-           <div className="relative z-10">
-              <div className="flex justify-between items-start">
-                 <div>
-                   <p className="text-green-100 font-medium mb-1">Balance disponible</p>
-                   <h2 className="text-4xl font-bold mb-1">${store.driver.balance.toFixed(2)}</h2>
-                   <span className="text-green-100 text-sm">USD</span>
-                 </div>
-                 <div className="p-3 bg-white/20 rounded-xl">
-                   <Wallet size={24} />
-                 </div>
+        <div className="lg:col-span-5 bg-surface border border-surfaceHighlight rounded-2xl p-6 flex flex-col justify-between">
+          <div>
+            <div className="flex justify-between items-start mb-4">
+              <div>
+                <p className="text-xs font-medium text-textMuted mb-1">Balance disponible</p>
+                <h2 className="text-4xl font-bold font-mono tabular-nums text-textMain">
+                  ${store.driver.balance.toFixed(2)}
+                </h2>
+                <span className="text-xs text-success font-medium mt-1 inline-block">
+                  Disponible para retiro en USD
+                </span>
               </div>
-              
-              <div className="mt-8">
-                 <button 
-                   onClick={store.requestWithdrawal}
-                   disabled={store.driver.balance < 10}
-                   className="w-full bg-white/20 hover:bg-white/30 text-white font-medium py-3 rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                 >
-                   {store.driver.balance < 10 ? 'Mínimo $10.00' : 'Solicitar retiro'}
-                   <ArrowUpRight size={18} />
-                 </button>
+              <div className="w-11 h-11 bg-success/15 border border-success/30 rounded-xl flex items-center justify-center text-success">
+                <Wallet size={20} />
               </div>
-           </div>
+            </div>
+
+            {store.driver.cardNumber && (
+              <p className="text-xs text-textMuted font-mono tabular-nums mb-6">
+                Tarjeta destino: ···· {store.driver.cardNumber.slice(-4)}
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={store.requestWithdrawal}
+            disabled={store.driver.balance < 10}
+            className="w-full min-h-[46px] bg-primary hover:bg-primaryHover disabled:bg-surfaceElevated disabled:text-textMuted text-white font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 disabled:cursor-not-allowed"
+          >
+            <span>{store.driver.balance < 10 ? 'Mínimo para retirar: $10.00' : 'Solicitar retiro'}</span>
+            <ArrowUpRight size={18} />
+          </button>
         </div>
 
         {/* Stats Grid */}
-        <div className="grid grid-cols-2 gap-4">
-           <div className="bg-surface p-6 rounded-xl border border-surfaceHighlight text-center flex flex-col items-center justify-center">
-              <div className="w-10 h-10 rounded-full bg-green-500/10 flex items-center justify-center mb-3 text-green-500"><TrendingUp size={20} /></div>
-              <p className="text-textMuted text-xs mb-1">Ganado Total</p>
-              <p className="text-xl font-bold text-white">${store.driver.totalEarned.toFixed(0)}</p>
-           </div>
-           <div className="bg-surface p-6 rounded-xl border border-surfaceHighlight text-center flex flex-col items-center justify-center">
-              <div className="w-10 h-10 rounded-full bg-orange-500/10 flex items-center justify-center mb-3 text-orange-500"><TrendingDown size={20} /></div>
-              <p className="text-textMuted text-xs mb-1">Retirado</p>
-              <p className="text-xl font-bold text-white">${withdrawn.toFixed(0)}</p>
-           </div>
-           <div className="col-span-2 bg-surface p-6 rounded-xl border border-surfaceHighlight flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                 <div className="w-10 h-10 rounded-full bg-yellow-500/10 flex items-center justify-center text-yellow-500"><Clock size={20} /></div>
-                 <div>
-                    <p className="text-textMuted text-xs">Pendiente de pago</p>
-                    <p className="text-xl font-bold text-white">${pending.toFixed(0)}</p>
-                 </div>
+        <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="bg-surface p-5 rounded-2xl border border-surfaceHighlight flex flex-col justify-between">
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-xs font-medium text-textMuted">Ganado total</span>
+              <div className="w-9 h-9 rounded-xl bg-success/15 text-success flex items-center justify-center">
+                <TrendingUp size={18} />
               </div>
-              <ChevronRight className="text-textMuted" size={16} />
-           </div>
+            </div>
+            <p className="text-2xl font-bold font-mono tabular-nums text-textMain">
+              ${store.driver.totalEarned.toFixed(2)}
+            </p>
+          </div>
+
+          <div className="bg-surface p-5 rounded-2xl border border-surfaceHighlight flex flex-col justify-between">
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-xs font-medium text-textMuted">Total retirado</span>
+              <div className="w-9 h-9 rounded-xl bg-primary/15 text-primary flex items-center justify-center">
+                <TrendingDown size={18} />
+              </div>
+            </div>
+            <p className="text-2xl font-bold font-mono tabular-nums text-textMain">
+              ${withdrawn.toFixed(2)}
+            </p>
+          </div>
+
+          <div className="sm:col-span-2 bg-surface p-5 rounded-2xl border border-surfaceHighlight flex items-center justify-between">
+            <div className="flex items-center gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
+                <Clock size={18} />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-textMuted">Pendiente de aprobación</p>
+                <p className="text-2xl font-bold font-mono tabular-nums text-textMain">
+                  ${pending.toFixed(2)}
+                </p>
+              </div>
+            </div>
+            <span className="text-xs text-textMuted">Retiros en proceso</span>
+          </div>
         </div>
       </div>
 
       {/* History List */}
-      <div className="bg-surface rounded-xl border border-surfaceHighlight overflow-hidden">
-        <div className="p-4 border-b border-surfaceHighlight flex justify-between items-center">
-          <h3 className="font-semibold">Historial de movimientos</h3>
-          <span className="text-xs text-textMuted">Todo</span>
+      <div className="bg-surface rounded-2xl border border-surfaceHighlight overflow-hidden">
+        <div className="p-5 border-b border-surfaceHighlight flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h3 className="text-base font-semibold text-textMain">Historial de movimientos</h3>
+          <div className="flex items-center gap-1 p-1 bg-surfaceElevated border border-surfaceHighlight rounded-xl self-start sm:self-auto">
+            {[
+              { id: 'all' as const, label: 'Todos' },
+              { id: 'earning' as const, label: 'Ingresos' },
+              { id: 'withdrawal' as const, label: 'Retiros' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setTxFilter(tab.id)}
+                className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  txFilter === tab.id ? 'bg-primary text-white' : 'text-textMuted hover:text-textMain'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
+
         <div className="divide-y divide-surfaceHighlight">
-           {store.transactions.length === 0 ? (
-             <div className="p-8 text-center text-textMuted text-sm">Sin movimientos recientes</div>
-           ) : (
-             store.transactions.map(tx => (
-               <div key={tx.id} className="p-4 flex justify-between items-center hover:bg-surfaceHighlight/20 transition-colors">
-                  <div className="flex items-center gap-3">
-                     <div className={`w-10 h-10 rounded-full flex items-center justify-center ${tx.type === 'earning' ? 'bg-green-500/20 text-green-500' : 'bg-red-500/20 text-red-500'}`}>
-                        {tx.type === 'earning' ? <DollarSign size={18} /> : <ArrowUpRight size={18} />}
-                     </div>
-                     <div>
-                       <p className="text-sm font-medium text-white">{tx.type === 'earning' ? 'Entrega completada' : 'Retiro de fondos'}</p>
-                       <p className="text-xs text-textMuted">{new Date(tx.date).toLocaleDateString()} {tx.orderId ? `• ${tx.orderId}` : ''}</p>
-                     </div>
+          {filteredTx.length === 0 ? (
+            <div className="p-10 text-center text-textMuted text-sm">
+              No hay movimientos registrados para este filtro.
+            </div>
+          ) : (
+            filteredTx.map((tx) => (
+              <div
+                key={tx.id}
+                className="px-5 py-4 flex justify-between items-center hover:bg-surfaceElevated/40 transition-colors gap-4"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      tx.type === 'earning'
+                        ? 'bg-success/15 text-success'
+                        : 'bg-primary/15 text-primary'
+                    }`}
+                  >
+                    {tx.type === 'earning' ? <DollarSign size={18} /> : <ArrowUpRight size={18} />}
                   </div>
-                  <div className="text-right">
-                     <p className={`font-semibold ${tx.type === 'earning' ? 'text-green-500' : 'text-white'}`}>
-                       {tx.type === 'earning' ? '+' : '-'}${tx.amount.toFixed(2)}
-                     </p>
-                     <p className="text-[10px] text-textMuted uppercase">{tx.status}</p>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-textMain truncate">
+                      {tx.type === 'earning' ? 'Entrega completada' : 'Retiro de fondos'}
+                    </p>
+                    <p className="text-xs text-textMuted font-mono tabular-nums mt-0.5">
+                      {new Date(tx.date).toLocaleDateString()}
+                      {tx.orderId ? ` · ${tx.orderId}` : ''}
+                    </p>
                   </div>
-               </div>
-             ))
-           )}
+                </div>
+                <div className="text-right shrink-0">
+                  <p
+                    className={`text-sm font-bold font-mono tabular-nums ${
+                      tx.type === 'earning' ? 'text-success' : 'text-textMain'
+                    }`}
+                  >
+                    {tx.type === 'earning' ? '+' : '-'}${tx.amount.toFixed(2)}
+                  </p>
+                  <p className="text-xs text-textMuted mt-0.5">
+                    {tx.status === 'completed' ? 'Completado' : 'Pendiente'}
+                  </p>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 };
 
 // --- Sub-components ---
 
-const OperatingZonesModal = ({ 
-  isOpen, 
-  onClose, 
-  currentZones, 
-  onSave 
-}: { 
-  isOpen: boolean, 
-  onClose: () => void, 
-  currentZones: DriverProfile['operatingZones'], 
-  onSave: (newZones: DriverProfile['operatingZones']) => void 
+const OperatingZonesModal = ({
+  isOpen,
+  onClose,
+  currentZones,
+  onSave,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  currentZones: DriverProfile['operatingZones'];
+  onSave: (newZones: DriverProfile['operatingZones']) => void;
 }) => {
-  const [pickupZones, setPickupZones] = useState<string[]>(currentZones?.pickupMunicipalities || []);
-  const [deliveryZones, setDeliveryZones] = useState<string[]>(currentZones?.deliveryMunicipalities || []);
+  const [pickupZones, setPickupZones] = useState<string[]>(
+    currentZones?.pickupMunicipalities || []
+  );
+  const [deliveryZones, setDeliveryZones] = useState<string[]>(
+    currentZones?.deliveryMunicipalities || []
+  );
   const [selectedProvince, setSelectedProvince] = useState<string | 'all'>(CUBA_GEOGRAPHY[0].name);
   const [activeType, setActiveType] = useState<'pickup' | 'delivery'>('pickup');
 
-  const province = selectedProvince === 'all' ? null : CUBA_GEOGRAPHY.find(p => p.name === selectedProvince);
+  const province =
+    selectedProvince === 'all' ? null : CUBA_GEOGRAPHY.find((p) => p.name === selectedProvince);
 
   const toggleZone = (municipality: string) => {
     if (activeType === 'pickup') {
-      setPickupZones(prev => 
-        prev.includes(municipality) ? prev.filter(m => m !== municipality) : [...prev, municipality]
+      setPickupZones((prev) =>
+        prev.includes(municipality)
+          ? prev.filter((m) => m !== municipality)
+          : [...prev, municipality]
       );
     } else {
-      setDeliveryZones(prev => 
-        prev.includes(municipality) ? prev.filter(m => m !== municipality) : [...prev, municipality]
+      setDeliveryZones((prev) =>
+        prev.includes(municipality)
+          ? prev.filter((m) => m !== municipality)
+          : [...prev, municipality]
       );
     }
   };
 
   const selectAllInProvince = () => {
     if (!province) {
-      // Select all in country
-      const allMuncipalities = CUBA_GEOGRAPHY.flatMap(p => p.municipalities);
-      if (activeType === 'pickup') setPickupZones(allMuncipalities);
-      else setDeliveryZones(allMuncipalities);
+      const allMunicipalities = CUBA_GEOGRAPHY.flatMap((p) => p.municipalities);
+      if (activeType === 'pickup') setPickupZones(allMunicipalities);
+      else setDeliveryZones(allMunicipalities);
       return;
     }
-    
+
     const municipalities = province.municipalities;
     if (activeType === 'pickup') {
-      setPickupZones(prev => Array.from(new Set([...prev, ...municipalities])));
+      setPickupZones((prev) => Array.from(new Set([...prev, ...municipalities])));
     } else {
-      setDeliveryZones(prev => Array.from(new Set([...prev, ...municipalities])));
+      setDeliveryZones((prev) => Array.from(new Set([...prev, ...municipalities])));
     }
   };
 
@@ -656,57 +1103,84 @@ const OperatingZonesModal = ({
 
     const municipalities = province.municipalities;
     if (activeType === 'pickup') {
-      setPickupZones(prev => prev.filter(m => !municipalities.includes(m)));
+      setPickupZones((prev) => prev.filter((m) => !municipalities.includes(m)));
     } else {
-      setDeliveryZones(prev => prev.filter(m => !deliveryZones.includes(m)));
+      setDeliveryZones((prev) => prev.filter((m) => !municipalities.includes(m)));
     }
   };
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
       <div className="bg-surface border border-surfaceHighlight w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="p-6 border-b border-surfaceHighlight flex justify-between items-center bg-surfaceHighlight/30">
+        <div className="p-5 sm:p-6 border-b border-surfaceHighlight flex justify-between items-center">
           <div>
-            <h2 className="text-xl font-bold text-white">Zonas Operativas</h2>
-            <p className="text-xs text-textMuted">Configura tus municipios de recogida y entrega</p>
+            <h2 className="text-lg font-bold text-textMain">Zonas Operativas</h2>
+            <p className="text-xs text-textMuted mt-0.5">
+              Configura tus municipios de recogida y entrega
+            </p>
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-full transition-colors">
-            <X size={20} className="text-textMuted" />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar modal"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-surfaceElevated rounded-xl transition-colors text-textMuted hover:text-textMain"
+          >
+            <X size={20} />
           </button>
         </div>
 
-        <div className="flex border-b border-surfaceHighlight">
-          <button 
+        <div className="grid grid-cols-2 border-b border-surfaceHighlight bg-surfaceElevated/40">
+          <button
+            type="button"
             onClick={() => setActiveType('pickup')}
-            className={`flex-1 py-4 text-sm font-semibold transition-all border-b-2 ${activeType === 'pickup' ? 'border-primary text-primary bg-primary/5' : 'border-transparent text-textMuted hover:text-white'}`}
+            className={`min-h-[48px] py-3 text-sm font-semibold transition-colors border-b-2 ${
+              activeType === 'pickup'
+                ? 'border-primary text-primary bg-primary/5'
+                : 'border-transparent text-textMuted hover:text-textMain'
+            }`}
           >
-            Puntos de Recogida ({pickupZones.length})
+            Puntos de recogida ({pickupZones.length || 'Todos'})
           </button>
-          <button 
+          <button
+            type="button"
             onClick={() => setActiveType('delivery')}
-            className={`flex-1 py-4 text-sm font-semibold transition-all border-b-2 ${activeType === 'delivery' ? 'border-primary text-primary bg-primary/5' : 'border-transparent text-textMuted hover:text-white'}`}
+            className={`min-h-[48px] py-3 text-sm font-semibold transition-colors border-b-2 ${
+              activeType === 'delivery'
+                ? 'border-primary text-primary bg-primary/5'
+                : 'border-transparent text-textMuted hover:text-textMain'
+            }`}
           >
-            Zonas de Entrega ({deliveryZones.length})
+            Zonas de entrega ({deliveryZones.length || 'Todas'})
           </button>
         </div>
 
         <div className="flex-1 overflow-hidden flex flex-col md:flex-row">
           {/* Province Selector */}
-          <div className="w-full md:w-1/3 border-r border-surfaceHighlight overflow-y-auto bg-black/10 p-2 space-y-1">
-            <p className="text-[10px] font-bold text-textMuted uppercase px-3 py-2">Provincias</p>
+          <div className="w-full md:w-1/3 border-b md:border-b-0 md:border-r border-surfaceHighlight overflow-y-auto bg-background/40 p-2.5 space-y-1 max-h-48 md:max-h-none">
+            <p className="text-xs font-semibold text-textMuted px-3 py-1.5">Provincias</p>
             <button
+              type="button"
               onClick={() => setSelectedProvince('all')}
-              className={`w-full text-left px-4 py-2.5 rounded-lg text-sm transition-all ${selectedProvince === 'all' ? 'bg-primary text-white font-medium shadow-md shadow-orange-900/20' : 'text-textMuted hover:bg-white/5 hover:text-white'}`}
+              className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm transition-colors ${
+                selectedProvince === 'all'
+                  ? 'bg-primary text-white font-semibold'
+                  : 'text-textMuted hover:bg-surfaceElevated hover:text-textMain'
+              }`}
             >
               Todas las provincias
             </button>
-            {CUBA_GEOGRAPHY.map(p => (
+            {CUBA_GEOGRAPHY.map((p) => (
               <button
                 key={p.name}
+                type="button"
                 onClick={() => setSelectedProvince(p.name)}
-                className={`w-full text-left px-4 py-2.5 rounded-lg text-sm transition-all ${selectedProvince === p.name ? 'bg-primary text-white font-medium shadow-md shadow-orange-900/20' : 'text-textMuted hover:bg-white/5 hover:text-white'}`}
+                className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm transition-colors ${
+                  selectedProvince === p.name
+                    ? 'bg-primary text-white font-semibold'
+                    : 'text-textMuted hover:bg-surfaceElevated hover:text-textMain'
+                }`}
               >
                 {p.name}
               </button>
@@ -714,33 +1188,57 @@ const OperatingZonesModal = ({
           </div>
 
           {/* Municipality Selector */}
-          <div className="flex-1 overflow-y-auto p-4">
-            <div className="flex justify-between items-center mb-4">
-              <p className="text-[10px] font-bold text-textMuted uppercase">
-                {selectedProvince === 'all' ? 'Todos los municipios' : `Municipios de ${selectedProvince}`}
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+            <div className="flex justify-between items-center mb-4 gap-2">
+              <p className="text-xs font-semibold text-textMuted">
+                {selectedProvince === 'all'
+                  ? 'Todos los municipios'
+                  : `Municipios de ${selectedProvince}`}
               </p>
-              <div className="flex gap-2">
-                <button onClick={selectAllInProvince} className="text-[10px] text-primary hover:underline font-bold">Seleccionar Todo</button>
-                <button onClick={clearAllInProvince} className="text-[10px] text-textMuted hover:underline font-bold">Limpiar</button>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={selectAllInProvince}
+                  className="text-xs text-primary hover:underline font-semibold"
+                >
+                  Seleccionar todo
+                </button>
+                <button
+                  type="button"
+                  onClick={clearAllInProvince}
+                  className="text-xs text-textMuted hover:text-textMain hover:underline font-medium"
+                >
+                  Limpiar
+                </button>
               </div>
             </div>
-            
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {selectedProvince === 'all' ? (
                 <div className="col-span-full py-10 text-center">
-                  <p className="text-sm text-textMuted italic">Selecciona una provincia para ver municipios específicos o usa "Seleccionar Todo" para marcar todo el país.</p>
+                  <p className="text-sm text-textMuted">
+                    Selecciona una provincia para elegir municipios específicos o deja la selección vacía para operar en todo el país.
+                  </p>
                 </div>
               ) : (
-                province?.municipalities.map(m => {
-                  const isSelected = activeType === 'pickup' ? pickupZones.includes(m) : deliveryZones.includes(m);
+                province?.municipalities.map((m) => {
+                  const isSelected =
+                    activeType === 'pickup'
+                      ? pickupZones.includes(m)
+                      : deliveryZones.includes(m);
                   return (
                     <button
                       key={m}
+                      type="button"
                       onClick={() => toggleZone(m)}
-                      className={`flex items-center justify-between px-4 py-3 rounded-xl border text-sm transition-all ${isSelected ? 'bg-primary/10 border-primary text-primary font-medium' : 'bg-surfaceHighlight/30 border-transparent text-textMuted hover:border-gray-600'}`}
+                      className={`min-h-[44px] flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-sm transition-colors text-left ${
+                        isSelected
+                          ? 'bg-primary/15 border-primary text-textMain font-semibold'
+                          : 'bg-surfaceElevated border-surfaceHighlight text-textMuted hover:text-textMain'
+                      }`}
                     >
-                      <span>{m}</span>
-                      {isSelected && <div className="w-2 h-2 rounded-full bg-primary shadow-[0_0_8px_rgba(249,115,22,0.6)]"></div>}
+                      <span className="truncate">{m}</span>
+                      {isSelected && <CheckCircle2 size={16} className="text-primary shrink-0 ml-2" />}
                     </button>
                   );
                 })
@@ -749,74 +1247,71 @@ const OperatingZonesModal = ({
           </div>
         </div>
 
-        <div className="p-6 border-t border-surfaceHighlight bg-surfaceHighlight/10 flex flex-col sm:flex-row gap-3">
-          <div className="flex-1">
-            <p className="text-[10px] text-textMuted uppercase font-bold mb-1">Resumen</p>
-            <p className="text-xs text-white truncate">
-              {activeType === 'pickup' 
-                ? `Recogida: ${pickupZones.length > 0 ? pickupZones.join(', ') : 'Ninguno'}`
-                : `Entrega: ${deliveryZones.length > 0 ? deliveryZones.join(', ') : 'Ninguno'}`
-              }
+        <div className="p-5 border-t border-surfaceHighlight bg-surfaceElevated/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs text-textMuted font-medium mb-0.5">Selección actual</p>
+            <p className="text-xs text-textMain truncate">
+              {activeType === 'pickup'
+                ? `Recogida: ${pickupZones.length > 0 ? pickupZones.join(', ') : 'Todo el país'}`
+                : `Entrega: ${deliveryZones.length > 0 ? deliveryZones.join(', ') : 'Todo el país'}`}
             </p>
           </div>
-          <div className="flex gap-3">
-            <button 
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
               onClick={() => {
                 setPickupZones([]);
                 setDeliveryZones([]);
               }}
-              className="px-4 py-2.5 rounded-xl text-xs font-medium text-primary hover:bg-primary/10 transition-colors border border-primary/20"
+              className="min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-semibold text-primary hover:bg-primary/10 transition-colors border border-primary/30"
             >
-              Restablecer a Todo el País
+              Todo el país
             </button>
-            <button 
+            <button
+              type="button"
               onClick={onClose}
-              className="px-6 py-2.5 rounded-xl text-sm font-medium text-textMuted hover:text-white transition-colors"
+              className="min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium text-textMuted hover:text-textMain transition-colors"
             >
               Cancelar
             </button>
-            <button 
+            <button
+              type="button"
               onClick={() => {
-                onSave({ pickupMunicipalities: pickupZones, deliveryMunicipalities: deliveryZones });
+                onSave({
+                  pickupMunicipalities: pickupZones,
+                  deliveryMunicipalities: deliveryZones,
+                });
                 onClose();
               }}
-              className="px-8 py-2.5 bg-primary hover:bg-primaryHover text-white rounded-xl text-sm font-bold shadow-lg shadow-orange-900/20 transition-all active:scale-95"
+              className="min-h-[42px] px-5 py-2 bg-primary hover:bg-primaryHover text-white rounded-xl text-sm font-semibold transition-colors"
             >
-              Guardar Cambios
+              Guardar cambios
             </button>
           </div>
         </div>
       </div>
-      
-      {/* Modals */}
-      <OperatingZonesModal 
-        isOpen={showZonesModal}
-        onClose={() => setShowZonesModal(false)}
-        currentZones={store.driver.operatingZones}
-        onSave={saveZones}
-      />
     </div>
   );
 };
 
-// 4. Profile
+// 5. Profile
 const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
   const [editingCard, setEditingCard] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [editingBusiness, setEditingBusiness] = useState(false);
   const [showZonesModal, setShowZonesModal] = useState(false);
-  
-  // Form states
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+
   const [tempCard, setTempCard] = useState(store.driver.cardNumber || '');
   const [tempProfile, setTempProfile] = useState({
     name: store.driver.name,
     email: store.driver.email,
-    phone: store.driver.phone
+    phone: store.driver.phone,
   });
   const [tempBusiness, setTempBusiness] = useState({
     businessName: store.driver.businessAffiliation?.businessName || '',
     businessEmail: store.driver.businessAffiliation?.businessEmail || '',
-    businessId: store.driver.businessAffiliation?.businessId || ''
+    businessId: store.driver.businessAffiliation?.businessId || '',
   });
 
   const MOCK_BUSINESSES = [
@@ -824,27 +1319,30 @@ const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
     'Tienda Panamericana',
     'Cafetería 23 y L',
     'Farmacia Central',
-    'Supermercado 3ra y 70'
+    'Supermercado 3ra y 70',
   ];
 
   const saveCard = () => {
     store.updateDriver({ cardNumber: tempCard });
     setEditingCard(false);
+    store.showToast('Tarjeta bancaria actualizada.');
   };
 
   const saveProfile = () => {
     store.updateDriver(tempProfile);
     setEditingProfile(false);
+    store.showToast('Datos personales actualizados.');
   };
 
   const saveBusiness = () => {
     store.updateDriver({
       businessAffiliation: {
         ...tempBusiness,
-        status: 'pending'
-      }
+        status: 'pending',
+      },
     });
     setEditingBusiness(false);
+    store.showToast('Solicitud de afiliación enviada.');
   };
 
   const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -853,181 +1351,284 @@ const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
       const reader = new FileReader();
       reader.onloadend = () => {
         store.updateDriver({ avatar: reader.result as string });
+        store.showToast('Foto de perfil actualizada.');
       };
       reader.readAsDataURL(file);
     }
   };
 
   const saveZones = (newZones: DriverProfile['operatingZones']) => {
-    store.setDriver(prev => ({ ...prev, operatingZones: newZones }));
+    store.setDriver((prev) => ({ ...prev, operatingZones: newZones }));
+    store.showToast('Zonas operativas guardadas.');
   };
 
   return (
-    <div className="p-4 md:p-8 pb-24 md:pb-8 max-w-5xl mx-auto">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        
-        {/* Profile Card */}
-        <div className="md:col-span-1">
-          <div className="bg-primary rounded-xl p-6 text-center text-white relative h-full flex flex-col">
-             <div className="absolute top-4 right-4">
-                <button className="p-2 bg-white/20 rounded-full hover:bg-white/30">
-                   <Settings size={18} />
-                </button>
-             </div>
-             <div className="w-24 h-24 md:w-32 md:h-32 rounded-full border-4 border-surface mx-auto mb-4 overflow-hidden relative shadow-xl group">
-                <img src={store.driver.avatar} alt="Profile" className="w-full h-full object-cover" />
-                <label className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity">
-                  <Camera size={24} />
+    <PageShell>
+      <PageHeader
+        title="Mi Perfil"
+        subtitle="Información personal, afiliación comercial y zonas de cobertura"
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left Column: Driver Identity & Quick Config */}
+        <div className="lg:col-span-4">
+          <div className="bg-surface border border-surfaceHighlight rounded-2xl p-6 flex flex-col h-full">
+            <div className="text-center mb-6">
+              <div className="w-28 h-28 rounded-full border-2 border-primary/60 mx-auto mb-4 overflow-hidden relative group">
+                <DriverAvatar
+                  src={store.driver.avatar}
+                  name={store.driver.name}
+                  sizeClass="w-full h-full border-0"
+                />
+                <label
+                  aria-label="Cambiar foto de perfil"
+                  className="absolute inset-0 bg-black/55 flex items-center justify-center opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity text-white"
+                >
+                  <Camera size={22} />
                   <input type="file" accept="image/*" className="hidden" onChange={handleAvatarUpload} />
                 </label>
-                <div className="absolute bottom-0 w-full bg-green-500 text-[10px] font-bold py-0.5">ACTIVO</div>
-             </div>
-             <h2 className="text-2xl font-bold">{store.driver.name}</h2>
-             <div className="flex items-center justify-center gap-1 mt-1 text-sm opacity-90 mb-6">
-                <div className="flex text-yellow-300">
-                   {[1,2,3,4,5].map(s => <Star key={s} size={14} fill="currentColor" />)}
-                </div>
-                <span>{store.driver.rating.toFixed(1)} ({store.driver.totalRatings})</span>
-             </div>
-             
-             <div className="space-y-3 mt-auto">
-               {!editingCard ? (
-                 <button onClick={() => setEditingCard(true)} className="w-full px-4 py-3 bg-surface text-white text-sm font-medium rounded-lg border border-surfaceHighlight/50 hover:bg-surfaceHighlight transition-colors">
-                   Editar datos bancarios
-                 </button>
-               ) : (
-                 <div className="bg-surface p-4 rounded-lg text-left">
-                    <label className="text-xs text-textMuted mb-1 block">Tarjeta USD</label>
-                    <input 
-                      value={tempCard}
-                      onChange={(e) => setTempCard(e.target.value)}
-                      className="w-full bg-surfaceHighlight border border-gray-600 rounded p-2 text-sm text-white mb-3 focus:outline-none focus:border-white/50"
-                    />
-                    <div className="flex gap-2">
-                       <button onClick={saveCard} className="flex-1 bg-white text-primary py-1.5 rounded text-sm font-medium">Guardar</button>
-                       <button onClick={() => setEditingCard(false)} className="flex-1 bg-transparent border border-gray-500 py-1.5 rounded text-sm font-medium">Cancelar</button>
-                    </div>
-                 </div>
-               )}
+              </div>
 
-               <button 
-                 onClick={() => setShowZonesModal(true)}
-                 className="w-full px-4 py-3 bg-white/10 hover:bg-white/20 text-white text-sm font-medium rounded-lg border border-white/10 transition-colors flex items-center justify-center gap-2"
-               >
-                 <MapPin size={16} />
-                 Zonas operativas
-               </button>
-             </div>
+              <h2 className="text-xl font-bold text-textMain">{store.driver.name}</h2>
+              <p className="text-xs text-textMuted mt-0.5">{store.driver.email}</p>
+
+              {store.driver.businessAffiliation?.businessName && (
+                <p className="text-xs text-primary font-medium mt-2">
+                  {store.driver.businessAffiliation.businessName} ·{' '}
+                  <span className="font-mono">{store.driver.businessAffiliation.businessId}</span>
+                </p>
+              )}
+
+              <div className="flex items-center justify-center gap-1.5 mt-3 text-sm text-textMain">
+                <Star size={15} className="text-amber-400" fill="currentColor" />
+                <span className="font-mono tabular-nums font-semibold">
+                  {store.driver.rating.toFixed(1)}
+                </span>
+                <span className="text-textMuted text-xs">
+                  ({store.driver.totalRatings} reseñas) · Cuenta activa
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-3 mt-auto pt-5 border-t border-surfaceHighlight">
+              {/* Bank Card Block */}
+              {!editingCard ? (
+                <div className="bg-surfaceElevated border border-surfaceHighlight rounded-xl p-3.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <CreditCard size={16} className="text-primary shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs text-textMuted">Tarjeta USD</p>
+                      <p className="text-xs font-mono tabular-nums text-textMain truncate">
+                        {store.driver.cardNumber || 'Sin registrar'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingCard(true)}
+                    className="text-xs font-semibold text-primary hover:underline shrink-0"
+                  >
+                    Editar
+                  </button>
+                </div>
+              ) : (
+                <div className="bg-surfaceElevated border border-surfaceHighlight p-4 rounded-xl space-y-3">
+                  <label className="text-xs font-medium text-textMuted block">Tarjeta USD</label>
+                  <input
+                    value={tempCard}
+                    onChange={(e) => setTempCard(e.target.value)}
+                    className="w-full min-h-[40px] bg-surface border border-surfaceHighlight rounded-xl px-3 py-2 text-sm font-mono tabular-nums text-textMain focus:outline-none focus:border-primary"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={saveCard}
+                      className="flex-1 min-h-[38px] bg-primary hover:bg-primaryHover text-white rounded-xl text-xs font-semibold transition-colors"
+                    >
+                      Guardar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCard(false)}
+                      className="flex-1 min-h-[38px] bg-surface hover:bg-surfaceHighlight border border-surfaceHighlight text-textMuted rounded-xl text-xs font-medium transition-colors"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowZonesModal(true)}
+                className="w-full min-h-[44px] px-4 py-2.5 bg-primary hover:bg-primaryHover text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2"
+              >
+                <MapPin size={16} />
+                <span>Configurar zonas operativas</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Stats & Actions */}
-        <div className="md:col-span-2 space-y-6">
+        {/* Right Column: Personal Info, Business, Zones, Stats & Account */}
+        <div className="lg:col-span-8 space-y-6">
           {/* Personal Data */}
-          <div className="bg-surface border border-surfaceHighlight rounded-xl p-6">
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="font-semibold text-white flex items-center gap-2">
+          <section className="bg-surface border border-surfaceHighlight rounded-2xl p-6">
+            <div className="flex justify-between items-center mb-5 pb-3 border-b border-surfaceHighlight">
+              <h3 className="text-base font-semibold text-textMain flex items-center gap-2">
                 <User size={18} className="text-primary" />
-                Datos Personales
+                <span>Datos personales</span>
               </h3>
               {!editingProfile ? (
-                <button onClick={() => setEditingProfile(true)} className="text-xs text-primary hover:underline">Editar</button>
+                <button
+                  type="button"
+                  onClick={() => setEditingProfile(true)}
+                  className="text-xs font-semibold text-primary hover:underline"
+                >
+                  Editar
+                </button>
               ) : (
-                <div className="flex gap-2">
-                  <button onClick={saveProfile} className="text-xs text-green-500 hover:underline">Guardar</button>
-                  <button onClick={() => setEditingProfile(false)} className="text-xs text-textMuted hover:underline">Cancelar</button>
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={saveProfile}
+                    className="text-xs font-semibold text-success hover:underline"
+                  >
+                    Guardar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingProfile(false)}
+                    className="text-xs font-medium text-textMuted hover:text-textMain"
+                  >
+                    Cancelar
+                  </button>
                 </div>
               )}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="space-y-1">
-                <p className="text-[10px] text-textMuted uppercase font-bold">Nombre</p>
+                <p className="text-xs text-textMuted font-medium">Nombre completo</p>
                 {editingProfile ? (
-                  <input 
+                  <input
                     value={tempProfile.name}
-                    onChange={e => setTempProfile({...tempProfile, name: e.target.value})}
-                    className="w-full bg-surfaceHighlight border border-gray-700 rounded p-2 text-sm text-white focus:outline-none focus:border-primary"
+                    onChange={(e) => setTempProfile({ ...tempProfile, name: e.target.value })}
+                    className="w-full min-h-[40px] bg-surfaceElevated border border-surfaceHighlight rounded-xl px-3 py-2 text-sm text-textMain focus:outline-none focus:border-primary"
                   />
                 ) : (
-                  <p className="text-sm text-white">{store.driver.name}</p>
+                  <p className="text-sm font-medium text-textMain">{store.driver.name}</p>
                 )}
               </div>
               <div className="space-y-1">
-                <p className="text-[10px] text-textMuted uppercase font-bold">Email</p>
+                <p className="text-xs text-textMuted font-medium">Correo electrónico</p>
                 {editingProfile ? (
-                  <input 
+                  <input
+                    type="email"
                     value={tempProfile.email}
-                    onChange={e => setTempProfile({...tempProfile, email: e.target.value})}
-                    className="w-full bg-surfaceHighlight border border-gray-700 rounded p-2 text-sm text-white focus:outline-none focus:border-primary"
+                    onChange={(e) => setTempProfile({ ...tempProfile, email: e.target.value })}
+                    className="w-full min-h-[40px] bg-surfaceElevated border border-surfaceHighlight rounded-xl px-3 py-2 text-sm text-textMain focus:outline-none focus:border-primary"
                   />
                 ) : (
-                  <p className="text-sm text-white">{store.driver.email}</p>
+                  <p className="text-sm font-medium text-textMain truncate">{store.driver.email}</p>
                 )}
               </div>
               <div className="space-y-1">
-                <p className="text-[10px] text-textMuted uppercase font-bold">Teléfono</p>
+                <p className="text-xs text-textMuted font-medium">Teléfono</p>
                 {editingProfile ? (
-                  <input 
+                  <input
                     value={tempProfile.phone}
-                    onChange={e => setTempProfile({...tempProfile, phone: e.target.value})}
-                    className="w-full bg-surfaceHighlight border border-gray-700 rounded p-2 text-sm text-white focus:outline-none focus:border-primary"
+                    onChange={(e) => setTempProfile({ ...tempProfile, phone: e.target.value })}
+                    className="w-full min-h-[40px] bg-surfaceElevated border border-surfaceHighlight rounded-xl px-3 py-2 text-sm font-mono tabular-nums text-textMain focus:outline-none focus:border-primary"
                   />
                 ) : (
-                  <p className="text-sm text-white">{store.driver.phone}</p>
+                  <p className="text-sm font-medium font-mono tabular-nums text-textMain">
+                    {store.driver.phone}
+                  </p>
                 )}
               </div>
             </div>
-          </div>
+          </section>
 
           {/* Business Affiliation */}
-          <div className="bg-surface border border-surfaceHighlight rounded-xl p-6">
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="font-semibold text-white flex items-center gap-2">
-                <Package size={18} className="text-primary" />
-                Afiliación a Negocio
+          <section className="bg-surface border border-surfaceHighlight rounded-2xl p-6">
+            <div className="flex justify-between items-center mb-5 pb-3 border-b border-surfaceHighlight">
+              <h3 className="text-base font-semibold text-textMain flex items-center gap-2">
+                <Building2 size={18} className="text-primary" />
+                <span>Afiliación a negocio</span>
               </h3>
-              {store.driver.businessAffiliation?.status === 'active' ? (
-                <span className="px-2 py-0.5 bg-green-500/10 text-green-500 text-[10px] rounded border border-green-500/20 font-bold uppercase">Activo</span>
-              ) : store.driver.businessAffiliation?.status === 'pending' ? (
-                <span className="px-2 py-0.5 bg-yellow-500/10 text-yellow-500 text-[10px] rounded border border-yellow-500/20 font-bold uppercase">Pendiente</span>
-              ) : (
-                <button onClick={() => setEditingBusiness(true)} className="text-xs text-primary hover:underline">Afiliarse</button>
-              )}
+              <div className="flex items-center gap-3">
+                {store.driver.businessAffiliation && (
+                  <span
+                    className={`text-xs font-semibold ${
+                      store.driver.businessAffiliation.status === 'active'
+                        ? 'text-success'
+                        : 'text-amber-400'
+                    }`}
+                  >
+                    {store.driver.businessAffiliation.status === 'active' ? 'Activo' : 'Pendiente'}
+                  </span>
+                )}
+                {!editingBusiness && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingBusiness(true)}
+                    className="text-xs font-semibold text-primary hover:underline"
+                  >
+                    {store.driver.businessAffiliation ? 'Cambiar' : 'Afiliarse'}
+                  </button>
+                )}
+              </div>
             </div>
 
             {editingBusiness ? (
-              <div className="space-y-4 animate-in fade-in slide-in-from-top-2">
-                <div className="space-y-1">
-                  <label className="text-[10px] text-textMuted uppercase font-bold">Seleccionar Negocio</label>
-                  <select 
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs text-textMuted font-medium block">
+                    Seleccionar negocio
+                  </label>
+                  <select
                     value={tempBusiness.businessName}
-                    onChange={e => setTempBusiness({...tempBusiness, businessName: e.target.value})}
-                    className="w-full bg-surfaceHighlight border border-gray-700 rounded p-2 text-sm text-white focus:outline-none focus:border-primary appearance-none"
+                    onChange={(e) =>
+                      setTempBusiness({ ...tempBusiness, businessName: e.target.value })
+                    }
+                    className="w-full min-h-[42px] bg-surfaceElevated border border-surfaceHighlight rounded-xl px-3 py-2 text-sm text-textMain focus:outline-none focus:border-primary"
                   >
                     <option value="">Selecciona un negocio...</option>
-                    {MOCK_BUSINESSES.map(b => <option key={b} value={b}>{b}</option>)}
+                    {MOCK_BUSINESSES.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
                   </select>
                 </div>
-                
+
                 {tempBusiness.businessName && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-1">
-                      <label className="text-[10px] text-textMuted uppercase font-bold">Email del Negocio</label>
-                      <input 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-textMuted font-medium block">
+                        Correo electrónico del negocio
+                      </label>
+                      <input
                         type="email"
                         value={tempBusiness.businessEmail}
-                        onChange={e => setTempBusiness({...tempBusiness, businessEmail: e.target.value})}
-                        className="w-full bg-surfaceHighlight border border-gray-700 rounded p-2 text-sm text-white focus:outline-none focus:border-primary"
+                        onChange={(e) =>
+                          setTempBusiness({ ...tempBusiness, businessEmail: e.target.value })
+                        }
+                        className="w-full min-h-[42px] bg-surfaceElevated border border-surfaceHighlight rounded-xl px-3 py-2 text-sm text-textMain focus:outline-none focus:border-primary"
                         placeholder="negocio@ejemplo.com"
                       />
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] text-textMuted uppercase font-bold">ID del Negocio</label>
-                      <input 
+                    <div className="space-y-1.5">
+                      <label className="text-xs text-textMuted font-medium block">
+                        ID del negocio
+                      </label>
+                      <input
                         value={tempBusiness.businessId}
-                        onChange={e => setTempBusiness({...tempBusiness, businessId: e.target.value})}
-                        className="w-full bg-surfaceHighlight border border-gray-700 rounded p-2 text-sm text-white focus:outline-none focus:border-primary"
+                        onChange={(e) =>
+                          setTempBusiness({ ...tempBusiness, businessId: e.target.value })
+                        }
+                        className="w-full min-h-[42px] bg-surfaceElevated border border-surfaceHighlight rounded-xl px-3 py-2 text-sm font-mono text-textMain focus:outline-none focus:border-primary"
                         placeholder="ID-12345"
                       />
                     </div>
@@ -1035,147 +1636,197 @@ const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                 )}
 
                 <div className="flex gap-3 pt-2">
-                  <button 
+                  <button
+                    type="button"
                     onClick={saveBusiness}
-                    disabled={!tempBusiness.businessName || !tempBusiness.businessEmail || !tempBusiness.businessId}
-                    className="flex-1 bg-primary hover:bg-primaryHover disabled:opacity-50 text-white py-2.5 rounded-xl text-sm font-bold transition-all"
+                    disabled={
+                      !tempBusiness.businessName ||
+                      !tempBusiness.businessEmail ||
+                      !tempBusiness.businessId
+                    }
+                    className="flex-1 min-h-[42px] bg-primary hover:bg-primaryHover disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition-colors"
                   >
-                    Enviar Solicitud
+                    Enviar solicitud
                   </button>
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => setEditingBusiness(false)}
-                    className="flex-1 bg-surfaceHighlight hover:bg-gray-700 text-white py-2.5 rounded-xl text-sm font-bold transition-all"
+                    className="flex-1 min-h-[42px] bg-surfaceElevated hover:bg-surfaceHighlight border border-surfaceHighlight text-textMain rounded-xl text-sm font-medium transition-colors"
                   >
                     Cancelar
                   </button>
                 </div>
               </div>
-            ) : (
-              <div className="bg-surfaceHighlight/30 p-4 rounded-xl border border-surfaceHighlight/50">
-                {store.driver.businessAffiliation ? (
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <p className="text-sm font-bold text-white">{store.driver.businessAffiliation.businessName}</p>
-                      <p className="text-xs text-textMuted">{store.driver.businessAffiliation.businessEmail}</p>
-                    </div>
-                    <p className="text-xs font-mono text-textMuted">{store.driver.businessAffiliation.businessId}</p>
-                  </div>
-                ) : (
-                  <div className="text-center py-2">
-                    <p className="text-xs text-textMuted italic">No estás afiliado a ningún negocio actualmente.</p>
-                  </div>
-                )}
+            ) : store.driver.businessAffiliation ? (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-semibold text-textMain">
+                    {store.driver.businessAffiliation.businessName}
+                  </p>
+                  <p className="text-xs text-textMuted mt-0.5">
+                    {store.driver.businessAffiliation.businessEmail}
+                  </p>
+                </div>
+                <div className="text-left sm:text-right">
+                  <p className="text-xs text-textMuted">ID del negocio</p>
+                  <p className="text-sm font-mono text-textMain">
+                    {store.driver.businessAffiliation.businessId}
+                  </p>
+                </div>
               </div>
+            ) : (
+              <p className="text-sm text-textMuted">
+                No estás afiliado a ningún negocio actualmente.
+              </p>
             )}
-          </div>
+          </section>
 
           {/* Operating Zones Summary */}
-          <div className="bg-surface border border-surfaceHighlight rounded-xl p-6">
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="font-semibold text-white flex items-center gap-2">
+          <section className="bg-surface border border-surfaceHighlight rounded-2xl p-6">
+            <div className="flex justify-between items-center mb-5 pb-3 border-b border-surfaceHighlight">
+              <h3 className="text-base font-semibold text-textMain flex items-center gap-2">
                 <Navigation size={18} className="text-primary" />
-                Zonas de Operación
+                <span>Zonas de operación</span>
               </h3>
-              <button onClick={() => setShowZonesModal(true)} className="text-xs text-primary hover:underline">Configurar</button>
+              <button
+                type="button"
+                onClick={() => setShowZonesModal(true)}
+                className="text-xs font-semibold text-primary hover:underline"
+              >
+                Configurar
+              </button>
             </div>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-surfaceHighlight/30 p-4 rounded-xl border border-surfaceHighlight/50">
-                <p className="text-[10px] text-textMuted uppercase font-bold mb-2">Puntos de Recogida</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {store.driver.operatingZones?.pickupMunicipalities.length ? (
-                    store.driver.operatingZones.pickupMunicipalities.map(m => (
-                      <span key={m} className="px-2 py-0.5 bg-primary/10 text-primary text-[10px] rounded border border-primary/20">{m}</span>
-                    ))
-                  ) : (
-                    <span className="text-xs text-textMuted italic">Todos los municipios</span>
-                  )}
-                </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div>
+                <p className="text-xs text-textMuted font-medium mb-2">Puntos de recogida</p>
+                <p className="text-sm text-textMain leading-relaxed">
+                  {store.driver.operatingZones?.pickupMunicipalities.length
+                    ? store.driver.operatingZones.pickupMunicipalities.join(' · ')
+                    : 'Todos los municipios de Cuba'}
+                </p>
               </div>
-              <div className="bg-surfaceHighlight/30 p-4 rounded-xl border border-surfaceHighlight/50">
-                <p className="text-[10px] text-textMuted uppercase font-bold mb-2">Zonas de Entrega</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {store.driver.operatingZones?.deliveryMunicipalities.length ? (
-                    store.driver.operatingZones.deliveryMunicipalities.map(m => (
-                      <span key={m} className="px-2 py-0.5 bg-blue-500/10 text-blue-400 text-[10px] rounded border border-blue-500/20">{m}</span>
-                    ))
-                  ) : (
-                    <span className="text-xs text-textMuted italic">Todos los municipios</span>
-                  )}
-                </div>
+              <div>
+                <p className="text-xs text-textMuted font-medium mb-2">Zonas de entrega</p>
+                <p className="text-sm text-textMain leading-relaxed">
+                  {store.driver.operatingZones?.deliveryMunicipalities.length
+                    ? store.driver.operatingZones.deliveryMunicipalities.join(' · ')
+                    : 'Todos los municipios de Cuba'}
+                </p>
               </div>
             </div>
-            <p className="text-[10px] text-textMuted mt-4 italic">El panel principal filtrará automáticamente los pedidos según estas zonas.</p>
-          </div>
+            <p className="text-xs text-textMuted mt-4 pt-3 border-t border-surfaceHighlight/60">
+              El panel principal filtra automáticamente los pedidos disponibles según esta configuración.
+            </p>
+          </section>
 
           {/* Stats Grid */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div className="bg-surface p-4 rounded-xl border border-surfaceHighlight hover:bg-surfaceHighlight/30 transition-colors">
-               <p className="text-textMuted text-xs flex items-center gap-2 mb-1"><Box size={14}/> Entregas</p>
-               <p className="text-2xl font-bold text-white">{store.driver.totalDeliveries}</p>
+          <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="bg-surface p-4 rounded-2xl border border-surfaceHighlight">
+              <p className="text-textMuted text-xs flex items-center gap-1.5 mb-2">
+                <Box size={14} /> Entregas
+              </p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-textMain">
+                {store.driver.totalDeliveries}
+              </p>
             </div>
-            <div className="bg-surface p-4 rounded-xl border border-surfaceHighlight hover:bg-surfaceHighlight/30 transition-colors">
-               <p className="text-textMuted text-xs flex items-center gap-2 mb-1"><TrendingUp size={14}/> Tasa éxito</p>
-               <p className="text-2xl font-bold text-green-500">{store.driver.successRate}%</p>
+            <div className="bg-surface p-4 rounded-2xl border border-surfaceHighlight">
+              <p className="text-textMuted text-xs flex items-center gap-1.5 mb-2">
+                <TrendingUp size={14} /> Éxito
+              </p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-success">
+                {store.driver.successRate}%
+              </p>
             </div>
-            <div className="bg-surface p-4 rounded-xl border border-surfaceHighlight hover:bg-surfaceHighlight/30 transition-colors">
-               <p className="text-textMuted text-xs flex items-center gap-2 mb-1"><Clock size={14}/> Tiempo</p>
-               <p className="text-2xl font-bold text-white">{store.driver.averageTime}</p>
+            <div className="bg-surface p-4 rounded-2xl border border-surfaceHighlight">
+              <p className="text-textMuted text-xs flex items-center gap-1.5 mb-2">
+                <Clock size={14} /> Tiempo
+              </p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-textMain">
+                {store.driver.averageTime}
+              </p>
             </div>
-            <div className="bg-surface p-4 rounded-xl border border-surfaceHighlight hover:bg-surfaceHighlight/30 transition-colors">
-               <p className="text-textMuted text-xs flex items-center gap-2 mb-1"><DollarSign size={14}/> Total</p>
-               <p className="text-2xl font-bold text-primary">${store.driver.totalEarned}</p>
+            <div className="bg-surface p-4 rounded-2xl border border-surfaceHighlight">
+              <p className="text-textMuted text-xs flex items-center gap-1.5 mb-2">
+                <DollarSign size={14} /> Total
+              </p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-primary">
+                ${store.driver.totalEarned.toFixed(0)}
+              </p>
             </div>
-          </div>
+          </section>
 
           {/* Account Actions */}
-          <div className="space-y-3">
-            <h3 className="font-semibold text-lg mb-2">Acciones de cuenta</h3>
-            
-            <button className="w-full bg-surfaceHighlight hover:bg-surface p-4 rounded-xl flex items-center justify-between group transition-colors border border-transparent hover:border-surfaceHighlight">
-               <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-gray-700 flex items-center justify-center">
-                     <LogOut size={20} className="text-gray-300" />
-                  </div>
-                  <div className="text-left">
-                     <p className="font-medium text-white group-hover:text-primary transition-colors">Cerrar sesión</p>
-                     <p className="text-xs text-textMuted">Salir de tu cuenta</p>
-                  </div>
-               </div>
-               <ChevronRight size={20} className="text-textMuted" />
+          <section className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <button
+              type="button"
+              onClick={() => (window.location.hash = '#/login')}
+              className="bg-surface hover:bg-surfaceElevated p-4 rounded-2xl flex items-center justify-between group transition-colors border border-surfaceHighlight"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-surfaceElevated border border-surfaceHighlight flex items-center justify-center">
+                  <LogOut size={18} className="text-textMuted group-hover:text-primary transition-colors" />
+                </div>
+                <div className="text-left">
+                  <p className="text-sm font-semibold text-textMain group-hover:text-primary transition-colors">
+                    Cerrar sesión
+                  </p>
+                  <p className="text-xs text-textMuted">Salir de tu cuenta</p>
+                </div>
+              </div>
+              <ChevronRight size={18} className="text-textMuted" />
             </button>
 
-            <button className="w-full bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 p-4 rounded-xl flex items-center justify-between group transition-colors">
-               <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-red-900/40 flex items-center justify-center">
-                     <Trash2 size={20} className="text-red-500" />
-                  </div>
-                  <div className="text-left">
-                     <p className="font-medium text-red-500">Eliminar cuenta</p>
-                     <p className="text-xs text-red-400/70">Borrar datos permanentemente</p>
-                  </div>
-               </div>
+            <button
+              type="button"
+              onClick={() => setShowDeleteModal(true)}
+              className="bg-surface hover:bg-red-500/10 border border-surfaceHighlight hover:border-red-500/40 p-4 rounded-2xl flex items-center justify-between group transition-colors"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-red-500/15 flex items-center justify-center">
+                  <Trash2 size={18} className="text-red-400" />
+                </div>
+                <div className="text-left">
+                  <p className="text-sm font-semibold text-red-400">Eliminar cuenta</p>
+                  <p className="text-xs text-red-400/75">Borrar datos permanentemente</p>
+                </div>
+              </div>
+              <ChevronRight size={18} className="text-red-400/60" />
             </button>
-          </div>
+          </section>
         </div>
       </div>
-      
+
       {/* Modals */}
-      <OperatingZonesModal 
+      <OperatingZonesModal
         isOpen={showZonesModal}
         onClose={() => setShowZonesModal(false)}
         currentZones={store.driver.operatingZones}
         onSave={saveZones}
       />
-    </div>
+
+      <ConfirmModal
+        isOpen={showDeleteModal}
+        title="Eliminar cuenta de conductor"
+        message="Esta acción eliminará permanentemente tu perfil, historial de entregas y datos bancarios. ¿Deseas continuar?"
+        confirmLabel="Eliminar cuenta"
+        confirmVariant="danger"
+        onConfirm={() => {
+          setShowDeleteModal(false);
+          window.location.hash = '#/login';
+        }}
+        onCancel={() => setShowDeleteModal(false)}
+      />
+    </PageShell>
   );
 };
 
-// 5. Login Layout
+// 6. Login
 const Login = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1183,413 +1834,526 @@ const Login = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-background relative overflow-hidden">
-       <div className="w-full max-w-sm z-10 flex flex-col items-center">
-          <div className="text-center mb-10">
-             <div className="w-20 h-20 bg-surfaceHighlight rounded-full mx-auto mb-6 flex items-center justify-center shadow-xl border border-white/5">
-               <Bike size={40} className="text-primary" />
-             </div>
-             <h1 className="text-4xl font-bold text-white mb-2">
-               Merqba <span className="text-primary">Delivery</span>
-             </h1>
-             <p className="text-textMuted text-sm">Gestiona tus entregas con facilidad</p>
+    <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-background">
+      <div className="w-full max-w-md bg-surface border border-surfaceHighlight rounded-2xl p-6 sm:p-8 shadow-2xl">
+        <div className="text-center mb-8">
+          <div className="w-14 h-14 bg-primary/15 border border-primary/30 rounded-2xl mx-auto mb-4 flex items-center justify-center">
+            <Bike size={28} className="text-primary" />
+          </div>
+          <h1 className="text-3xl font-bold text-textMain tracking-tight">
+            Merqba <span className="text-primary">Delivery</span>
+          </h1>
+          <p className="text-textMuted text-sm mt-1">Gestiona tus entregas con facilidad</p>
+        </div>
+
+        {notice && (
+          <div className="mb-5 px-4 py-3 rounded-xl bg-surfaceElevated border border-surfaceHighlight text-xs text-textMain flex items-center justify-between gap-2">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice(null)} className="text-textMuted hover:text-textMain">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        <form onSubmit={handleLogin} className="space-y-5">
+          <div className="space-y-1.5">
+            <label className="text-sm font-medium text-textMain block">Correo electrónico</label>
+            <div className="relative">
+              <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full min-h-[46px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-4 py-3 text-sm text-textMain placeholder:text-textMuted/60 focus:outline-none focus:border-primary transition-colors"
+                placeholder="tu@ejemplo.com"
+              />
+            </div>
           </div>
 
-          <form onSubmit={handleLogin} className="w-full space-y-6">
-             <div className="space-y-2">
-                <label className="text-sm font-medium text-white ml-1">Correo electrónico</label>
-                <div className="relative">
-                  <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                  <input 
-                    type="email" 
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full bg-surface/50 border border-surfaceHighlight rounded-xl pl-12 pr-4 py-4 text-white focus:outline-none focus:border-primary transition-all"
-                    placeholder="tu@ejemplo.com"
-                  />
-                </div>
-             </div>
-             
-             <div className="space-y-2">
-                <div className="flex justify-between items-center ml-1">
-                  <label className="text-sm font-medium text-white">Contraseña</label>
-                  <a href="#" className="text-xs text-primary hover:underline font-medium">¿Olvidaste tu contraseña?</a>
-                </div>
-                <div className="relative">
-                  <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                  <input 
-                    type={showPassword ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-surface/50 border border-surfaceHighlight rounded-xl pl-12 pr-12 py-4 text-white focus:outline-none focus:border-primary transition-all"
-                    placeholder="........"
-                  />
-                  <button 
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-textMuted hover:text-white transition-colors"
-                  >
-                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
-                </div>
-             </div>
-
-             <button type="submit" className="w-full bg-primary hover:bg-primaryHover text-white font-bold py-4 rounded-xl shadow-lg shadow-orange-500/20 transition-all active:scale-[0.98] text-lg">
-               Iniciar Sesión
-             </button>
-          </form>
-
-          <div className="w-full mt-10">
-            <div className="relative flex items-center justify-center mb-8">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-surfaceHighlight"></div>
-              </div>
-              <span className="relative px-4 bg-background text-textMuted text-sm">O continúa con</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <button className="flex items-center justify-center gap-2 bg-surface/50 border border-surfaceHighlight rounded-xl py-3.5 text-white hover:bg-surfaceHighlight transition-colors">
-                <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-5 h-5" alt="Google" />
-                <span className="text-sm font-medium">Google</span>
+          <div className="space-y-1.5">
+            <div className="flex justify-between items-center">
+              <label className="text-sm font-medium text-textMain">Contraseña</label>
+              <button
+                type="button"
+                onClick={() => setNotice('Hemos enviado instrucciones de recuperación si tu correo está registrado.')}
+                className="text-xs text-primary hover:underline font-medium"
+              >
+                ¿Olvidaste tu contraseña?
               </button>
-              <button className="flex items-center justify-center gap-2 bg-surface/50 border border-surfaceHighlight rounded-xl py-3.5 text-white hover:bg-surfaceHighlight transition-colors">
-                <div className="w-5 h-5 flex items-center justify-center">
-                  <svg viewBox="0 0 384 512" className="w-4 h-4 fill-current"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>
-                </div>
-                <span className="text-sm font-medium">Apple</span>
+            </div>
+            <div className="relative">
+              <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full min-h-[46px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-11 py-3 text-sm text-textMain placeholder:text-textMuted/60 focus:outline-none focus:border-primary transition-colors"
+                placeholder="••••••••"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label="Mostrar u ocultar contraseña"
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-textMuted hover:text-textMain transition-colors"
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
           </div>
 
-          <p className="mt-12 text-center text-textMuted text-sm">
-            ¿No tienes cuenta? <button onClick={() => window.location.hash = '#/register'} className="text-primary font-bold hover:underline ml-1">Regístrate aquí</button>
-          </p>
+          <button
+            type="submit"
+            className="w-full min-h-[46px] bg-primary hover:bg-primaryHover text-white font-semibold rounded-xl transition-colors active:scale-[0.99] text-sm"
+          >
+            Iniciar sesión
+          </button>
+        </form>
 
-          <p className="mt-16 text-[10px] text-textMuted tracking-widest uppercase opacity-50">
-            © 2024 MERQBA DELIVERY. TODOS LOS DERECHOS RESERVADOS.
-          </p>
-       </div>
+        <div className="mt-7">
+          <div className="relative flex items-center justify-center mb-5">
+            <div className="w-full border-t border-surfaceHighlight" />
+            <span className="px-3 bg-surface text-textMuted text-xs whitespace-nowrap">O continúa con</span>
+            <div className="w-full border-t border-surfaceHighlight" />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => (window.location.hash = '#/')}
+              className="min-h-[44px] flex items-center justify-center gap-2 bg-surfaceElevated border border-surfaceHighlight rounded-xl py-2.5 text-textMain hover:bg-surfaceHighlight transition-colors text-sm font-medium"
+            >
+              <span>Google</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => (window.location.hash = '#/')}
+              className="min-h-[44px] flex items-center justify-center gap-2 bg-surfaceElevated border border-surfaceHighlight rounded-xl py-2.5 text-textMain hover:bg-surfaceHighlight transition-colors text-sm font-medium"
+            >
+              <span>Apple</span>
+            </button>
+          </div>
+        </div>
+
+        <p className="mt-7 text-center text-textMuted text-sm">
+          ¿No tienes cuenta?{' '}
+          <button
+            type="button"
+            onClick={() => (window.location.hash = '#/register')}
+            className="text-primary font-semibold hover:underline"
+          >
+            Regístrate aquí
+          </button>
+        </p>
+      </div>
+
+      <p className="mt-8 text-xs text-textMuted/70">
+        © 2026 Merqba Delivery. Todos los derechos reservados.
+      </p>
     </div>
   );
 };
 
-// 6. Register Layout
+// 7. Register
 const Register = () => {
   const [step, setStep] = useState(1);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState(false);
 
-  // Step 1 Data
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  // Step 2 Data
   const [vehicleType, setVehicleType] = useState('');
   const [licensePlate, setLicensePlate] = useState('');
-  const [document, setDocument] = useState<File | null>(null);
+  const [documentFile, setDocumentFile] = useState<File | null>(null);
 
   const handleNext = (e: React.FormEvent) => {
     e.preventDefault();
-    if (step === 1) setStep(2);
-    else {
-      // Finalize registration
-      alert('Registro completado con éxito. Tu cuenta está en proceso de activación.');
-      window.location.hash = '#/login';
+    setErrorMsg(null);
+    if (step === 1) {
+      if (password !== confirmPassword) {
+        setErrorMsg('Las contraseñas no coinciden.');
+        return;
+      }
+      setStep(2);
+    } else {
+      setSubmitted(true);
     }
   };
 
   const handleBack = () => {
+    setErrorMsg(null);
     if (step === 2) setStep(1);
     else window.location.hash = '#/login';
   };
 
+  if (submitted) {
+    return (
+      <div className="min-h-screen bg-background text-textMain flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-surface border border-surfaceHighlight rounded-2xl p-8 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-success/15 border border-success/30 text-success flex items-center justify-center mx-auto mb-5">
+            <CheckCircle2 size={28} />
+          </div>
+          <h1 className="text-2xl font-bold text-textMain mb-2">Solicitud enviada</h1>
+          <p className="text-sm text-textMuted leading-relaxed mb-6">
+            Tu cuenta de conductor está en proceso de verificación. Te notificaremos por correo cuando quede activa.
+          </p>
+          <button
+            type="button"
+            onClick={() => (window.location.hash = '#/login')}
+            className="w-full min-h-[46px] bg-primary hover:bg-primaryHover text-white font-semibold rounded-xl text-sm transition-colors"
+          >
+            Volver al inicio de sesión
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-background text-white flex flex-col">
-      {/* Header */}
-      <header className="p-6 flex items-center gap-4 border-b border-surfaceHighlight/30">
-        <button onClick={handleBack} className="p-2 hover:bg-surfaceHighlight rounded-full transition-colors">
-          <ArrowLeft size={24} />
+    <div className="min-h-screen bg-background text-textMain flex flex-col">
+      <header className="px-6 py-4 flex items-center gap-4 border-b border-surfaceHighlight bg-surface">
+        <button
+          type="button"
+          onClick={handleBack}
+          aria-label="Volver"
+          className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-surfaceElevated rounded-xl transition-colors"
+        >
+          <ArrowLeft size={20} />
         </button>
-        <h1 className="text-xl font-bold">
-          {step === 1 ? 'Registro de Conductor' : 'Professional Registration'}
-        </h1>
+        <h1 className="text-lg font-bold">Registro de Conductor</h1>
       </header>
 
-      <div className="flex-1 p-6 max-w-md mx-auto w-full">
-        {/* Progress */}
-        <div className="mb-8">
-          <div className="flex justify-between items-end mb-2">
-            <div>
-              <p className="text-primary text-[10px] font-bold uppercase tracking-wider mb-1">
-                {step === 1 ? 'PASO 1 DE 2' : 'Step 2 of 2'}
-              </p>
-              <h2 className="text-3xl font-bold">
-                {step === 1 ? 'Información Personal' : 'Vehicle Information'}
-              </h2>
+      <div className="flex-1 p-6 flex items-center justify-center">
+        <div className="w-full max-w-md bg-surface border border-surfaceHighlight rounded-2xl p-6 sm:p-8">
+          <div className="mb-7">
+            <div className="flex justify-between items-end mb-2.5">
+              <div>
+                <p className="text-primary text-xs font-semibold mb-1">
+                  {step === 1 ? 'Paso 1 de 2' : 'Paso 2 de 2'}
+                </p>
+                <h2 className="text-2xl font-bold text-textMain">
+                  {step === 1 ? 'Información personal' : 'Información del vehículo'}
+                </h2>
+              </div>
+              <span className="text-textMuted text-xs font-mono tabular-nums font-semibold">
+                {step === 1 ? '50%' : '100%'}
+              </span>
             </div>
-            <span className="text-textMuted text-sm font-medium">{step === 1 ? '50%' : '100%'}</span>
+            <div className="w-full bg-surfaceElevated rounded-full h-1.5 overflow-hidden">
+              <div
+                className="bg-primary h-full transition-all duration-300"
+                style={{ width: step === 1 ? '50%' : '100%' }}
+              />
+            </div>
+            <p className="mt-3 text-textMuted text-sm leading-relaxed">
+              {step === 1
+                ? 'Completa tus datos básicos para comenzar tu proceso de activación.'
+                : 'Indícanos tu medio de transporte y sube tu documento de identidad.'}
+            </p>
           </div>
-          <div className="w-full bg-surfaceHighlight rounded-full h-1.5 overflow-hidden">
-            <div 
-              className="bg-primary h-full transition-all duration-500 ease-out" 
-              style={{ width: step === 1 ? '50%' : '100%' }}
-            ></div>
-          </div>
-          <p className="mt-4 text-textMuted text-sm leading-relaxed">
-            {step === 1 
-              ? 'Completa tus datos básicos para comenzar tu proceso de activación.' 
-              : 'Tell us about your transport to complete the setup.'}
-          </p>
-        </div>
 
-        <form onSubmit={handleNext} className="space-y-6">
-          {step === 1 ? (
-            <>
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-white ml-1">Nombre Completo</label>
-                <div className="relative">
-                  <User className="absolute left-4 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                  <input 
-                    type="text" 
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full bg-surface/50 border border-surfaceHighlight rounded-xl pl-12 pr-4 py-4 text-white focus:outline-none focus:border-primary transition-all"
-                    placeholder="Ej. Juan Pérez"
-                  />
-                </div>
-              </div>
+          {errorMsg && (
+            <div className="mb-5 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center gap-2">
+              <AlertCircle size={16} className="shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
 
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-white ml-1">Correo Electrónico</label>
-                <div className="relative">
-                  <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                  <input 
-                    type="email" 
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full bg-surface/50 border border-surfaceHighlight rounded-xl pl-12 pr-4 py-4 text-white focus:outline-none focus:border-primary transition-all"
-                    placeholder="juan@ejemplo.com"
-                  />
+          <form onSubmit={handleNext} className="space-y-4">
+            {step === 1 ? (
+              <>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium text-textMain block">Nombre completo</label>
+                  <div className="relative">
+                    <User className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+                    <input
+                      type="text"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-4 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
+                      placeholder="Ej. Juan Pérez"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-white ml-1">Número de Teléfono</label>
-                <div className="relative">
-                  <Smartphone className="absolute left-4 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                  <input 
-                    type="tel" 
-                    required
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="w-full bg-surface/50 border border-surfaceHighlight rounded-xl pl-12 pr-4 py-4 text-white focus:outline-none focus:border-primary transition-all"
-                    placeholder="+52 000 000 0000"
-                  />
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium text-textMain block">Correo electrónico</label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-4 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
+                      placeholder="juan@ejemplo.com"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-white ml-1">Contraseña</label>
-                <div className="relative">
-                  <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                  <input 
-                    type={showPassword ? "text" : "password"}
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-surface/50 border border-surfaceHighlight rounded-xl pl-12 pr-12 py-4 text-white focus:outline-none focus:border-primary transition-all"
-                    placeholder="........"
-                  />
-                  <button 
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-textMuted hover:text-white transition-colors"
-                  >
-                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium text-textMain block">Número de teléfono</label>
+                  <div className="relative">
+                    <Smartphone className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+                    <input
+                      type="tel"
+                      required
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-4 py-2.5 text-sm font-mono tabular-nums text-textMain focus:outline-none focus:border-primary transition-colors"
+                      placeholder="+53 5000 0000"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-white ml-1">Confirmar Contraseña</label>
-                <div className="relative">
-                  <RotateCcw className="absolute left-4 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                  <input 
-                    type={showConfirmPassword ? "text" : "password"}
-                    required
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full bg-surface/50 border border-surfaceHighlight rounded-xl pl-12 pr-12 py-4 text-white focus:outline-none focus:border-primary transition-all"
-                    placeholder="........"
-                  />
-                  <button 
-                    type="button"
-                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-textMuted hover:text-white transition-colors"
-                  >
-                    {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium text-textMain block">Contraseña</label>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-11 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
+                      placeholder="••••••••"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      aria-label="Mostrar contraseña"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-textMuted hover:text-textMain"
+                    >
+                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-textMuted uppercase tracking-wider ml-1">VEHICLE TYPE</label>
-                <div className="relative">
-                  <select 
+
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium text-textMain block">Confirmar contraseña</label>
+                  <div className="relative">
+                    <RotateCcw className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+                    <input
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      required
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-11 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
+                      placeholder="••••••••"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      aria-label="Mostrar confirmación de contraseña"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-textMuted hover:text-textMain"
+                    >
+                      {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-textMuted block">Tipo de vehículo</label>
+                  <select
                     required
                     value={vehicleType}
                     onChange={(e) => setVehicleType(e.target.value)}
-                    className="w-full bg-surface/50 border border-surfaceHighlight rounded-xl px-4 py-4 text-white focus:outline-none focus:border-primary appearance-none transition-all"
+                    className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl px-3.5 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
                   >
-                    <option value="" disabled className="bg-surface">Select your vehicle</option>
-                    <option value="bike" className="bg-surface">Bicycle / Electric Scooter</option>
-                    <option value="motorcycle" className="bg-surface">Motorcycle</option>
-                    <option value="car" className="bg-surface">Car</option>
-                    <option value="truck" className="bg-surface">Truck / Van</option>
+                    <option value="" disabled>
+                      Selecciona tu vehículo
+                    </option>
+                    <option value="bike">Bicicleta / Scooter eléctrico</option>
+                    <option value="motorcycle">Motocicleta</option>
+                    <option value="car">Automóvil</option>
+                    <option value="truck">Camioneta / Furgoneta</option>
                   </select>
-                  <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-textMuted">
-                    <ChevronRight size={18} className="rotate-90" />
-                  </div>
                 </div>
-              </div>
 
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-textMuted uppercase tracking-wider ml-1">LICENSE PLATE NUMBER</label>
-                <input 
-                  type="text" 
-                  required
-                  value={licensePlate}
-                  onChange={(e) => setLicensePlate(e.target.value)}
-                  className="w-full bg-surface/50 border border-surfaceHighlight rounded-xl px-4 py-4 text-white focus:outline-none focus:border-primary transition-all"
-                  placeholder="ABC-1234"
-                />
-              </div>
-
-              <div className="space-y-4 pt-4">
-                <div className="flex items-center gap-2 text-primary">
-                  <CheckCircle2 size={20} />
-                  <h3 className="font-bold">Document Verification</h3>
-                </div>
-                <p className="text-textMuted text-sm">Please upload a clear photo of your professional license or ID card.</p>
-                
-                <div className="relative group">
-                  <input 
-                    type="file" 
-                    accept="image/*"
-                    onChange={(e) => setDocument(e.target.files?.[0] || null)}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-textMuted block">Número de matrícula</label>
+                  <input
+                    type="text"
+                    required
+                    value={licensePlate}
+                    onChange={(e) => setLicensePlate(e.target.value)}
+                    className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl px-3.5 py-2.5 text-sm font-mono text-textMain focus:outline-none focus:border-primary transition-colors"
+                    placeholder="P-123456"
                   />
-                  <div className="border-2 border-dashed border-primary/30 rounded-2xl p-10 flex flex-col items-center justify-center bg-primary/5 group-hover:bg-primary/10 transition-all">
-                    <div className="w-16 h-16 bg-surfaceHighlight rounded-full flex items-center justify-center mb-4 text-primary">
-                      <Camera size={32} />
+                </div>
+
+                <div className="space-y-3 pt-2">
+                  <div className="flex items-center gap-2 text-primary">
+                    <CheckCircle2 size={18} />
+                    <h3 className="text-sm font-semibold">Verificación de documento</h3>
+                  </div>
+                  <p className="text-textMuted text-xs">
+                    Sube una foto legible de tu licencia de conducción o carné de identidad.
+                  </p>
+
+                  <div className="relative group">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => setDocumentFile(e.target.files?.[0] || null)}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                    />
+                    <div className="border-2 border-dashed border-primary/40 rounded-2xl p-8 flex flex-col items-center justify-center bg-primary/5 group-hover:bg-primary/10 transition-colors">
+                      <div className="w-12 h-12 bg-surfaceElevated border border-surfaceHighlight rounded-xl flex items-center justify-center mb-3 text-primary">
+                        <Camera size={24} />
+                      </div>
+                      <p className="text-textMain text-sm font-semibold mb-1">Haz clic para subir foto</p>
+                      <p className="text-textMuted text-xs">JPG o PNG hasta 5 MB</p>
+                      {documentFile && (
+                        <p className="mt-3 text-success text-xs font-medium flex items-center gap-1.5">
+                          <CheckCircle2 size={14} /> {documentFile.name}
+                        </p>
+                      )}
                     </div>
-                    <p className="text-white font-bold mb-1">Click to upload photo</p>
-                    <p className="text-textMuted text-xs">JPG, PNG up to 5MB</p>
-                    {document && (
-                      <p className="mt-4 text-success text-xs font-medium flex items-center gap-1">
-                        <CheckCircle2 size={12} /> {document.name}
-                      </p>
-                    )}
                   </div>
                 </div>
-              </div>
-            </>
-          )}
+              </>
+            )}
 
-          <div className="pt-6">
-            <button type="submit" className="w-full bg-primary hover:bg-primaryHover text-white font-bold py-4 rounded-xl shadow-lg shadow-orange-500/20 transition-all active:scale-[0.98] flex items-center justify-center gap-2 text-lg">
-              {step === 1 ? 'siguiente' : 'Finalizar Registro'}
-              <ChevronRight size={20} />
-            </button>
-          </div>
-        </form>
+            <div className="pt-3">
+              <button
+                type="submit"
+                className="w-full min-h-[46px] bg-primary hover:bg-primaryHover text-white font-semibold rounded-xl transition-colors active:scale-[0.99] flex items-center justify-center gap-2 text-sm"
+              >
+                <span>{step === 1 ? 'Siguiente' : 'Finalizar registro'}</span>
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   );
 };
 
-
-const Layout = ({ children, store }: { children?: React.ReactNode, store: ReturnType<typeof useAppStore> }) => {
+// --- Layout Shell ---
+const Layout = ({
+  children,
+  store,
+}: {
+  children?: React.ReactNode;
+  store: ReturnType<typeof useAppStore>;
+}) => {
   const location = useLocation();
   const currentPath = location.pathname === '/' ? 'dashboard' : location.pathname.substring(1);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const handleNav = (tab: string) => {
     window.location.hash = `#/${tab === 'dashboard' ? '' : tab}`;
-    setSidebarOpen(false); // Close drawer on nav
+    setSidebarOpen(false);
   };
 
   return (
     <div className="flex h-screen bg-background text-textMain overflow-hidden font-sans">
       {/* Desktop Sidebar (lg+) */}
-      <Sidebar 
-        currentTab={currentPath} 
-        onTabChange={handleNav} 
+      <Sidebar
+        currentTab={currentPath}
+        onTabChange={handleNav}
         pendingCount={store.activeOrders.length}
-        className="hidden lg:flex shrink-0 w-72" 
+        balance={store.driver.balance}
+        onLogout={() => {
+          setSidebarOpen(false);
+          window.location.hash = '#/login';
+        }}
+        className="hidden lg:flex shrink-0 w-72"
       />
 
-      {/* Tablet/Mobile Drawer Sidebar */}
-      {/* Overlay */}
+      {/* Tablet Drawer Sidebar */}
       {sidebarOpen && (
-        <div 
-          className="fixed inset-0 bg-black/50 z-40 lg:hidden backdrop-blur-sm transition-opacity" 
+        <div
+          className="fixed inset-0 bg-black/60 z-40 lg:hidden backdrop-blur-sm transition-opacity"
           onClick={() => setSidebarOpen(false)}
         />
       )}
-      {/* Drawer */}
-      <div className={`fixed inset-y-0 left-0 z-50 w-72 transform transition-transform duration-300 ease-in-out lg:hidden ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-        <Sidebar 
-          currentTab={currentPath} 
-          onTabChange={handleNav} 
+      <div
+        className={`fixed inset-y-0 left-0 z-50 w-72 transform transition-transform duration-200 ease-out lg:hidden ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <Sidebar
+          currentTab={currentPath}
+          onTabChange={handleNav}
           pendingCount={store.activeOrders.length}
-          className="flex h-full shadow-2xl" 
+          balance={store.driver.balance}
+          onLogout={() => {
+            setSidebarOpen(false);
+            window.location.hash = '#/login';
+          }}
+          className="flex h-full shadow-2xl"
         />
-        <button 
-           onClick={() => setSidebarOpen(false)}
-           className="absolute top-4 right-4 text-white/50 hover:text-white"
+        <button
+          type="button"
+          onClick={() => setSidebarOpen(false)}
+          aria-label="Cerrar menú"
+          className="absolute top-4 right-4 text-textMuted hover:text-textMain p-2"
         >
-          <X size={24} />
+          <X size={20} />
         </button>
       </div>
 
       <main className="flex-1 relative h-full overflow-y-auto bg-background scroll-smooth">
-         {/* Header for Tablet (md to lg) to show Hamburger */}
-         {/* Only visible on md to lg. Hidden on lg (desktop has sidebar) and hidden on sm (mobile has bottom nav) */}
-         {/* Actually, user might want this on mobile too, but mobile uses bottom nav. Let's keep it consistent: show on tablet only. */}
-         <div className="hidden md:flex lg:hidden items-center justify-between p-4 bg-surface/80 backdrop-blur-md border-b border-surfaceHighlight sticky top-0 z-30">
-            <div className="flex items-center gap-3">
-               <button 
-                 onClick={() => setSidebarOpen(true)}
-                 className="p-2 hover:bg-surfaceHighlight rounded-lg text-white transition-colors"
-               >
-                 <Menu size={24} />
-               </button>
-               <span className="font-bold text-lg text-white">Merqba</span>
-            </div>
-            {/* Optional: Add profile or something here */}
-         </div>
+        {/* Tablet Top Header (md to lg) */}
+        <div className="hidden md:flex lg:hidden items-center justify-between px-6 py-3.5 bg-surface/90 backdrop-blur-md border-b border-surfaceHighlight sticky top-0 z-30">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Abrir menú"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-surfaceElevated rounded-xl text-textMain transition-colors"
+            >
+              <Menu size={22} />
+            </button>
+            <span className="font-bold text-lg text-textMain whitespace-nowrap">
+              Merqba <span className="text-primary">Delivery</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleNav('profile')}
+            className="flex items-center gap-2.5 text-sm font-medium text-textMain"
+          >
+            <DriverAvatar src={store.driver.avatar} name={store.driver.name} sizeClass="w-8 h-8" />
+            <span>{store.driver.name.split(' ')[0]}</span>
+          </button>
+        </div>
 
-         {/* Main Content Area */}
-        <div className="min-h-full w-full">
-          {children}
-        </div>
-        
+        {/* Main Content */}
+        <div className="min-h-full w-full">{children}</div>
+
+        {/* Toast Notification */}
+        {store.toast && (
+          <div className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-[90] max-w-sm bg-surfaceElevated border border-surfaceHighlight text-textMain px-4 py-3 rounded-xl shadow-2xl flex items-center justify-between gap-3">
+            <span className="text-sm font-medium">{store.toast.message}</span>
+            <button
+              type="button"
+              onClick={store.clearToast}
+              aria-label="Cerrar aviso"
+              className="text-textMuted hover:text-textMain shrink-0"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
         {/* Mobile Bottom Nav (< md) */}
-        <div className="md:hidden">
-          <BottomNav 
-            currentTab={currentPath} 
-            onTabChange={handleNav} 
-            pendingCount={store.activeOrders.length}
-          />
-        </div>
+        <BottomNav
+          currentTab={currentPath}
+          onTabChange={handleNav}
+          pendingCount={store.activeOrders.length}
+        />
       </main>
     </div>
   );
@@ -1603,11 +2367,46 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
-        <Route path="/" element={<Layout store={store}><Dashboard store={store} /></Layout>} />
-        <Route path="/my-orders" element={<Layout store={store}><MyOrders store={store} /></Layout>} />
-        <Route path="/history" element={<Layout store={store}><History store={store} /></Layout>} />
-        <Route path="/earnings" element={<Layout store={store}><Earnings store={store} /></Layout>} />
-        <Route path="/profile" element={<Layout store={store}><Profile store={store} /></Layout>} />
+        <Route
+          path="/"
+          element={
+            <Layout store={store}>
+              <Dashboard store={store} />
+            </Layout>
+          }
+        />
+        <Route
+          path="/my-orders"
+          element={
+            <Layout store={store}>
+              <MyOrders store={store} />
+            </Layout>
+          }
+        />
+        <Route
+          path="/history"
+          element={
+            <Layout store={store}>
+              <History store={store} />
+            </Layout>
+          }
+        />
+        <Route
+          path="/earnings"
+          element={
+            <Layout store={store}>
+              <Earnings store={store} />
+            </Layout>
+          }
+        />
+        <Route
+          path="/profile"
+          element={
+            <Layout store={store}>
+              <Profile store={store} />
+            </Layout>
+          }
+        />
       </Routes>
     </Router>
   );

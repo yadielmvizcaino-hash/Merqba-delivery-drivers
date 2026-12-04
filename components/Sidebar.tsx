@@ -1,68 +1,104 @@
 import React from 'react';
-import { Home, Package, History, Wallet, User, LogOut, Map } from 'lucide-react';
+import { Home, Package, History, Wallet, User, LogOut, Bike } from 'lucide-react';
 
 interface SidebarProps {
   currentTab: string;
   onTabChange: (tab: string) => void;
   pendingCount?: number;
+  balance?: number;
+  onLogout?: () => void;
   className?: string;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onTabChange, pendingCount, className }) => {
+export const Sidebar: React.FC<SidebarProps> = ({
+  currentTab,
+  onTabChange,
+  pendingCount = 0,
+  balance = 0,
+  onLogout,
+  className = '',
+}) => {
   const navItems = [
-    { id: 'dashboard', icon: Home, label: 'Dashboard' },
+    { id: 'dashboard', icon: Home, label: 'Disponibles' },
     { id: 'my-orders', icon: Package, label: 'Mis Pedidos' },
     { id: 'history', icon: History, label: 'Historial' },
     { id: 'earnings', icon: Wallet, label: 'Pagos' },
     { id: 'profile', icon: User, label: 'Perfil' },
   ];
 
+  const handleSignOut = () => {
+    if (onLogout) {
+      onLogout();
+    } else {
+      window.location.hash = '#/login';
+    }
+  };
+
   return (
-    <div className={`w-64 bg-surface border-r border-surfaceHighlight flex-col h-full ${className}`}>
-      <div className="p-6 flex items-center gap-3 mb-6">
-        <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center shadow-lg shadow-orange-500/20">
-          <Map size={20} className="text-white" />
+    <aside className={`w-72 bg-surface border-r border-surfaceHighlight flex-col h-full select-none ${className}`}>
+      {/* Brand */}
+      <div className="px-6 py-6 flex items-center gap-3 border-b border-surfaceHighlight">
+        <div className="w-9 h-9 bg-primary/15 border border-primary/30 rounded-xl flex items-center justify-center shrink-0">
+          <Bike size={20} className="text-primary" />
         </div>
-        <h1 className="text-xl font-bold text-white tracking-tight">Merqba</h1>
+        <span className="text-lg font-bold text-textMain tracking-tight whitespace-nowrap shrink-0">
+          Merqba <span className="text-primary">Delivery</span>
+        </span>
       </div>
 
-      <nav className="flex-1 px-4 space-y-2">
+      {/* Navigation */}
+      <nav className="flex-1 px-4 py-6 space-y-1.5 overflow-y-auto">
         {navItems.map((item) => {
           const isActive = currentTab === item.id;
           return (
             <button
               key={item.id}
               onClick={() => onTabChange(item.id)}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all relative group ${
-                isActive 
-                  ? 'bg-primary/10 text-primary font-medium' 
-                  : 'text-textMuted hover:bg-surfaceHighlight hover:text-textMain'
+              className={`w-full min-h-[44px] flex items-center justify-between px-4 py-2.5 rounded-xl text-sm transition-colors duration-150 whitespace-nowrap shrink-0 ${
+                isActive
+                  ? 'bg-primary text-white font-semibold'
+                  : 'text-textMuted hover:bg-surfaceElevated hover:text-textMain font-medium'
               }`}
             >
-              <item.icon size={20} className={isActive ? 'text-primary' : 'group-hover:text-white transition-colors'} />
-              <span>{item.label}</span>
-              
-              {/* Badge for orders */}
-              {item.id === 'my-orders' && pendingCount && pendingCount > 0 ? (
-                <span className="absolute right-4 bg-primary text-white text-xs font-bold px-2 py-0.5 rounded-full">
+              <span className="flex items-center gap-3">
+                <item.icon size={18} strokeWidth={isActive ? 2.25 : 1.75} />
+                <span>{item.label}</span>
+              </span>
+
+              {item.id === 'my-orders' && pendingCount > 0 && (
+                <span
+                  className={`font-mono tabular-nums text-xs font-semibold px-1.5 py-0.5 rounded-md ${
+                    isActive ? 'bg-white/20 text-white' : 'bg-primary/15 text-primary'
+                  }`}
+                >
                   {pendingCount}
                 </span>
-              ) : null}
+              )}
             </button>
           );
         })}
       </nav>
 
-      <div className="p-4 border-t border-surfaceHighlight">
-         <div className="bg-surfaceHighlight/30 rounded-xl p-4 mb-2">
-             <p className="text-xs text-textMuted mb-1">Tu balance</p>
-             <p className="text-lg font-bold text-white">$1,195.00</p>
-         </div>
-         <button className="w-full flex items-center gap-3 px-4 py-3 text-textMuted hover:text-red-500 hover:bg-red-500/10 rounded-xl transition-colors">
-            <LogOut size={20} />
-            <span>Cerrar Sesión</span>
-         </button>
+      {/* Balance & Sign Out */}
+      <div className="p-4 border-t border-surfaceHighlight space-y-3">
+        <button
+          onClick={() => onTabChange('earnings')}
+          className="w-full text-left bg-surfaceElevated hover:bg-surfaceHighlight/70 border border-surfaceHighlight rounded-xl p-4 transition-colors duration-150"
+        >
+          <p className="text-xs text-textMuted mb-1">Balance disponible</p>
+          <p className="text-xl font-bold font-mono tabular-nums text-textMain">
+            ${balance.toFixed(2)} <span className="text-xs font-sans font-medium text-textMuted">USD</span>
+          </p>
+        </button>
+
+        <button
+          onClick={handleSignOut}
+          className="w-full min-h-[44px] flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-textMuted hover:text-red-400 hover:bg-red-500/10 rounded-xl transition-colors duration-150 whitespace-nowrap"
+        >
+          <LogOut size={18} />
+          <span>Cerrar Sesión</span>
+        </button>
       </div>
-    </div>
+    </aside>
   );
 };
