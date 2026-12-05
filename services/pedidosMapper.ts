@@ -82,6 +82,16 @@ export function isLocalPickupShippingMethod(methodTitle?: string | null): boolea
   return normalized.includes('recogida local') || normalized.includes('local pickup');
 }
 
+export function isPosOrderStatus(status?: string | null): boolean {
+  if (!status) return false;
+  const normalized = status
+    .toLowerCase()
+    .trim()
+    .replace(/^wc-/, '')
+    .replace(/[_\s]+/g, '-');
+  return normalized === 'pos-open';
+}
+
 function formatPersonName(first?: string | null, last?: string | null): string {
   return [first, last].filter(Boolean).join(' ').trim();
 }
@@ -195,7 +205,11 @@ export function mapPedidoRowToOrder(row: PedidoRow): Order {
 
 export function mapPedidosToOrders(rows: PedidoRow[]): Order[] {
   return rows
-    .filter((row) => !isLocalPickupShippingMethod(row['Tipo de envío'] || row.line_item_method_title))
+    .filter(
+      (row) =>
+        !isPosOrderStatus(row.status) &&
+        !isLocalPickupShippingMethod(row['Tipo de envío'] || row.line_item_method_title)
+    )
     .map(mapPedidoRowToOrder);
 }
 
