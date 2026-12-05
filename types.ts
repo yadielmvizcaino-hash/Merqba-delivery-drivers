@@ -1,9 +1,10 @@
 export enum OrderStatus {
-  PENDING = 'pending',       // Available for pickup
-  ACCEPTED = 'accepted',     // Driver accepted
-  IN_TRANSIT = 'in_transit', // Driver has package, going to customer
-  DELIVERED = 'delivered',   // Dropped off (waiting admin completion)
-  COMPLETED = 'completed',   // Admin/System verified (funds released)
+  PENDING = 'pending',               // Available for pickup
+  ACCEPTED = 'accepted',             // Driver accepted
+  PENDING_PICKUP = 'pending_pickup', // Pending pickup / preparing
+  IN_TRANSIT = 'in_transit',         // Driver has package, going to customer
+  DELIVERED = 'delivered',           // Dropped off (waiting admin completion)
+  COMPLETED = 'completed',           // Admin/System verified (funds released)
   CANCELLED = 'cancelled',
 }
 

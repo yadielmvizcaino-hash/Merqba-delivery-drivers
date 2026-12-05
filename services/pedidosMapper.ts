@@ -22,6 +22,11 @@ export function mapPedidoStatusToOrderStatus(status: string | null | undefined):
     case 'accepted':
     case 'aceptado':
       return OrderStatus.ACCEPTED;
+    case 'pending_pickup':
+    case 'pending-pickup':
+    case 'pendiente_recoger':
+    case 'pendiente-recoger':
+      return OrderStatus.PENDING_PICKUP;
     case 'in_transit':
     case 'on-way':
     case 'out-for-delivery':
@@ -56,6 +61,8 @@ export function mapOrderStatusToPedidoStatus(status: OrderStatus): string {
       return 'processing';
     case OrderStatus.ACCEPTED:
       return 'accepted';
+    case OrderStatus.PENDING_PICKUP:
+      return 'pending-pickup';
     case OrderStatus.IN_TRANSIT:
       return 'in_transit';
     case OrderStatus.DELIVERED:

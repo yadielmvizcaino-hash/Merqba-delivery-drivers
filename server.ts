@@ -12,6 +12,7 @@ const __dirname = path.dirname(__filename);
 const ALLOWED_APP_STATUSES = new Set([
   'pending',
   'accepted',
+  'pending_pickup',
   'in_transit',
   'delivered',
   'cancelled',
@@ -25,6 +26,10 @@ const APP_TO_WOO_STATUS: Record<string, { wooStatus: string; note: string }> = {
   accepted: {
     wooStatus: 'processing',
     note: 'Pedido aceptado por el repartidor en Merqba Delivery.',
+  },
+  pending_pickup: {
+    wooStatus: 'pending-pickup',
+    note: 'Pedido marcado como pendiente a recoger por el repartidor.',
   },
   in_transit: {
     wooStatus: 'processing',

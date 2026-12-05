@@ -56,21 +56,32 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
     }
   };
 
-  const getStepStatus = (step: 'accepted' | 'in_transit' | 'delivered') => {
-    const statusOrder = [OrderStatus.ACCEPTED, OrderStatus.IN_TRANSIT, OrderStatus.DELIVERED, OrderStatus.COMPLETED];
+  const getStepStatus = (step: 'accepted' | 'pending_pickup' | 'in_transit' | 'delivered') => {
+    const statusOrder = [
+      OrderStatus.ACCEPTED,
+      OrderStatus.PENDING_PICKUP,
+      OrderStatus.IN_TRANSIT,
+      OrderStatus.DELIVERED,
+      OrderStatus.COMPLETED,
+    ];
     const currentIdx = statusOrder.indexOf(order.status);
 
     let stepIdx = -1;
     if (step === 'accepted') stepIdx = 0;
-    if (step === 'in_transit') stepIdx = 1;
-    if (step === 'delivered') stepIdx = 2;
+    if (step === 'pending_pickup') stepIdx = 1;
+    if (step === 'in_transit') stepIdx = 2;
+    if (step === 'delivered') stepIdx = 3;
 
     if (currentIdx > stepIdx) return 'completed';
     if (currentIdx === stepIdx) return 'active';
     return 'pending';
   };
 
-  const renderStep = (label: string, icon: React.ReactNode, step: 'accepted' | 'in_transit' | 'delivered') => {
+  const renderStep = (
+    label: string,
+    icon: React.ReactNode,
+    step: 'accepted' | 'pending_pickup' | 'in_transit' | 'delivered'
+  ) => {
     const status = getStepStatus(step);
     const isActive = status === 'active';
     const isCompleted = status === 'completed';
@@ -99,11 +110,29 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
     );
   };
 
-  const handleWhatsApp = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const phone = order.customer.phone.replace(/\D/g, '');
-    window.open(`https://wa.me/${phone}`, '_blank');
+  const buildWhatsAppHref = () => {
+    const phone = (order.customer.phone || '').replace(/\D/g, '');
+    const itemsList = order.items
+      .map((item) => `${item.quantity}x ${item.name}`)
+      .join(', ');
+    const paymentInfo = order.paymentMethod ? ` (${order.paymentMethod})` : '';
+    const message = [
+      `¡Hola ${order.customer.name}! Te contactamos por tu pedido *${order.orderNumber}* de *${order.storeName || 'Merqba'}* para confirmar los datos de entrega:`,
+      '',
+      `• Productos: ${itemsList || 'Pedido confirmado'}`,
+      `• Dirección de entrega: ${order.deliveryAddress}`,
+      `• Total: ${formatCurrency(order.orderTotal)}${paymentInfo}`,
+      '',
+      '¿Nos confirmas si la dirección es correcta y estás disponible para recibirlo?',
+    ].join('\n');
+
+    const encodedText = encodeURIComponent(message);
+    return phone
+      ? `https://wa.me/${phone}?text=${encodedText}`
+      : `https://wa.me/?text=${encodedText}`;
   };
+
+  const whatsappHref = buildWhatsAppHref();
 
   const isExpress = order.shipmentMethod === 'envío express';
 
@@ -189,15 +218,17 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
 
         {/* Stepper */}
         <div className="flex justify-between items-center relative my-4 px-2">
-          <div className="absolute top-5 left-12 right-12 h-[2px] bg-surfaceHighlight z-0">
+          <div className="absolute top-5 left-10 right-10 h-[2px] bg-surfaceHighlight z-0">
             <div
               className="h-full bg-primary transition-all duration-300"
               style={{
                 width:
                   order.status === OrderStatus.ACCEPTED
                     ? '0%'
+                    : order.status === OrderStatus.PENDING_PICKUP
+                    ? '33%'
                     : order.status === OrderStatus.IN_TRANSIT
-                    ? '50%'
+                    ? '66%'
                     : '100%',
               }}
             />
@@ -205,6 +236,7 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
 
           <div className="relative z-10 flex justify-between w-full">
             {renderStep('Aceptado', <Check size={18} />, 'accepted')}
+            {renderStep('A recoger', <Package size={18} />, 'pending_pickup')}
             {renderStep('En camino', <Truck size={18} />, 'in_transit')}
             {renderStep('Entregado', <Check size={18} />, 'delivered')}
           </div>
@@ -310,17 +342,23 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
           onClick={() => onAction(order.id, 'next_status')}
           className="w-full min-h-[46px] bg-primary hover:bg-primaryHover text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors active:scale-[0.99]"
         >
-          {order.status === OrderStatus.IN_TRANSIT ? 'Marcar como Entregado' : 'Iniciar Recorrido'}
+          {order.status === OrderStatus.ACCEPTED
+            ? 'Comenzar viaje (Pendiente a recoger)'
+            : order.status === OrderStatus.PENDING_PICKUP
+            ? 'Marcar en camino'
+            : 'Marcar como Entregado'}
         </button>
 
-        <button
-          type="button"
-          onClick={handleWhatsApp}
+        <a
+          href={whatsappHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
           className="w-full min-h-[44px] bg-surfaceElevated hover:bg-surfaceHighlight text-textMain font-medium text-sm rounded-xl flex items-center justify-center gap-2 transition-colors border border-surfaceHighlight"
         >
           <MessageSquare size={16} className="text-textMuted" />
           <span>Contactar cliente por WhatsApp</span>
-        </button>
+        </a>
       </div>
       <ProductImageLightbox image={expandedImage} onClose={() => setExpandedImage(null)} />
     </article>

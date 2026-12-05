@@ -150,20 +150,34 @@ const useAppStore = () => {
     }, 3200);
   };
 
-  // Derive active, available, and history orders (history scoped strictly to current driver/vendor)
-  const activeOrders = orders.filter((o) =>
-    [OrderStatus.ACCEPTED, OrderStatus.IN_TRANSIT].includes(o.status)
-  );
-
-  const availableOrders = orders.filter((o) => o.status === OrderStatus.PENDING);
-
-  const historyOrders = useMemo(() => {
-    const allowedVendors = new Set(
+  const allowedVendors = useMemo(() => {
+    return new Set(
       (driver.affiliatedBusinesses || [])
         .filter((b) => b.status === 'active')
         .map((b) => b.name.trim().toLowerCase())
     );
+  }, [driver.affiliatedBusinesses]);
 
+  const matchesDriverStore = useMemo(() => {
+    return (order: Order) => {
+      if (allowedVendors.size === 0) return true;
+      if (!order.storeName) return false;
+      return allowedVendors.has(order.storeName.trim().toLowerCase());
+    };
+  }, [allowedVendors]);
+
+  // Derive active, available, and history orders strictly scoped to driver's assigned stores
+  const activeOrders = orders.filter(
+    (o) =>
+      [OrderStatus.ACCEPTED, OrderStatus.PENDING_PICKUP, OrderStatus.IN_TRANSIT].includes(o.status) &&
+      matchesDriverStore(o)
+  );
+
+  const availableOrders = orders.filter(
+    (o) => o.status === OrderStatus.PENDING && matchesDriverStore(o)
+  );
+
+  const historyOrders = useMemo(() => {
     return orders.filter((o) => {
       if (![OrderStatus.DELIVERED, OrderStatus.COMPLETED, OrderStatus.CANCELLED].includes(o.status)) {
         return false;
@@ -171,12 +185,9 @@ const useAppStore = () => {
       if (!handledOrderIds.includes(o.id)) {
         return false;
       }
-      if (allowedVendors.size > 0 && o.storeName) {
-        return allowedVendors.has(o.storeName.trim().toLowerCase());
-      }
-      return true;
+      return matchesDriverStore(o);
     });
-  }, [orders, handledOrderIds, driver.affiliatedBusinesses]);
+  }, [orders, handledOrderIds, matchesDriverStore]);
 
   const revertCancelledEarnings = (cancelledOrders: Order[]) => {
     if (cancelledOrders.length === 0) return;
@@ -361,6 +372,8 @@ const useAppStore = () => {
         if (o.id === orderId) {
           if (newStatus === OrderStatus.DELIVERED) {
             showToast(`Pedido ${o.orderNumber} marcado como entregado.`);
+          } else if (newStatus === OrderStatus.PENDING_PICKUP) {
+            showToast(`Pedido ${o.orderNumber} marcado como pendiente a recoger.`);
           } else if (newStatus === OrderStatus.IN_TRANSIT) {
             showToast(`Pedido ${o.orderNumber} en camino.`);
           } else if (newStatus === OrderStatus.CANCELLED) {
@@ -374,28 +387,51 @@ const useAppStore = () => {
   };
 
   const startTripForAcceptedOrders = () => {
-    const accepted = ordersRef.current.filter((o) => o.status === OrderStatus.ACCEPTED);
+    const accepted = ordersRef.current.filter((o) => o.status === OrderStatus.ACCEPTED && matchesDriverStore(o));
     if (accepted.length === 0) return;
 
     const acceptedIds = new Set(accepted.map((o) => o.id));
     accepted.forEach((o) => {
       markOrderHandled(o.id);
-      syncOrderBackend(o.id, OrderStatus.IN_TRANSIT);
+      syncOrderBackend(o.id, OrderStatus.PENDING_PICKUP);
     });
 
     setOrders((prev) =>
-      prev.map((o) => (acceptedIds.has(o.id) ? { ...o, status: OrderStatus.IN_TRANSIT } : o))
+      prev.map((o) => (acceptedIds.has(o.id) ? { ...o, status: OrderStatus.PENDING_PICKUP } : o))
     );
 
     showToast(
       accepted.length === 1
-        ? `Viaje iniciado: pedido ${accepted[0].orderNumber} en camino.`
-        : `Viaje iniciado: ${accepted.length} pedidos marcados en camino.`
+        ? `Pedido ${accepted[0].orderNumber} marcado como pendiente a recoger.`
+        : `${accepted.length} pedidos marcados como pendientes a recoger.`
+    );
+  };
+
+  const startTransitForPendingPickupOrders = () => {
+    const pendingPickup = ordersRef.current.filter(
+      (o) => o.status === OrderStatus.PENDING_PICKUP && matchesDriverStore(o)
+    );
+    if (pendingPickup.length === 0) return;
+
+    const ppIds = new Set(pendingPickup.map((o) => o.id));
+    pendingPickup.forEach((o) => {
+      markOrderHandled(o.id);
+      syncOrderBackend(o.id, OrderStatus.IN_TRANSIT);
+    });
+
+    setOrders((prev) =>
+      prev.map((o) => (ppIds.has(o.id) ? { ...o, status: OrderStatus.IN_TRANSIT } : o))
+    );
+
+    showToast(
+      pendingPickup.length === 1
+        ? `Viaje iniciado: pedido ${pendingPickup[0].orderNumber} en camino.`
+        : `Viaje iniciado: ${pendingPickup.length} pedidos en camino.`
     );
   };
 
   const completeTripForInTransitOrders = () => {
-    const inTransit = ordersRef.current.filter((o) => o.status === OrderStatus.IN_TRANSIT);
+    const inTransit = ordersRef.current.filter((o) => o.status === OrderStatus.IN_TRANSIT && matchesDriverStore(o));
     if (inTransit.length === 0) return;
 
     const inTransitIds = new Set(inTransit.map((o) => o.id));
@@ -465,6 +501,7 @@ const useAppStore = () => {
     cancelOrder,
     updateOrderStatus,
     startTripForAcceptedOrders,
+    startTransitForPendingPickupOrders,
     completeTripForInTransitOrders,
     requestWithdrawal,
     handleAuthSuccess,
@@ -889,7 +926,8 @@ const MyOrders = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
 
   const handleNextStatus = (order: Order) => {
     let nextStatus: OrderStatus | null = null;
-    if (order.status === OrderStatus.ACCEPTED) nextStatus = OrderStatus.IN_TRANSIT;
+    if (order.status === OrderStatus.ACCEPTED) nextStatus = OrderStatus.PENDING_PICKUP;
+    else if (order.status === OrderStatus.PENDING_PICKUP) nextStatus = OrderStatus.IN_TRANSIT;
     else if (order.status === OrderStatus.IN_TRANSIT) nextStatus = OrderStatus.DELIVERED;
 
     if (nextStatus) {
@@ -910,8 +948,36 @@ const MyOrders = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
 
       {store.activeOrders.length > 0 && (() => {
         const acceptedOrders = store.activeOrders.filter((o) => o.status === OrderStatus.ACCEPTED);
+        const pendingPickupOrders = store.activeOrders.filter((o) => o.status === OrderStatus.PENDING_PICKUP);
         const inTransitOrders = store.activeOrders.filter((o) => o.status === OrderStatus.IN_TRANSIT);
         const hasAccepted = acceptedOrders.length > 0;
+        const hasPending = pendingPickupOrders.length > 0;
+
+        const labelText = hasAccepted
+          ? `${acceptedOrders.length} ${acceptedOrders.length === 1 ? 'pedido aceptado' : 'pedidos aceptados'}`
+          : hasPending
+          ? `${pendingPickupOrders.length} ${pendingPickupOrders.length === 1 ? 'pedido pendiente a recoger' : 'pedidos pendientes a recoger'}`
+          : `${inTransitOrders.length} ${inTransitOrders.length === 1 ? 'pedido en camino' : 'pedidos en camino'}`;
+
+        const descText = hasAccepted
+          ? 'Pasa tus pedidos a pendiente a recoger'
+          : hasPending
+          ? 'Marca tus pedidos pendientes como en camino'
+          : 'Pulsa para marcar todas tus entregas activas como entregadas';
+
+        const btnText = hasAccepted
+          ? 'Comenzar viaje (Pendiente a recoger)'
+          : hasPending
+          ? 'Marcar en camino'
+          : inTransitOrders.length === 1
+          ? 'Marcar como entregado'
+          : 'Marcar todos como entregados';
+
+        const handleAction = () => {
+          if (hasAccepted) store.startTripForAcceptedOrders();
+          else if (hasPending) store.startTransitForPendingPickupOrders();
+          else store.completeTripForInTransitOrders();
+        };
 
         return (
           <div className="mb-6 bg-surface border border-surfaceHighlight rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -920,33 +986,17 @@ const MyOrders = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                 <Truck size={20} />
               </div>
               <div>
-                <p className="text-sm font-bold text-textMain">
-                  {hasAccepted
-                    ? `${acceptedOrders.length} ${acceptedOrders.length === 1 ? 'pedido tomado listo' : 'pedidos tomados listos'} para salir`
-                    : `${inTransitOrders.length} ${inTransitOrders.length === 1 ? 'pedido en camino' : 'pedidos en camino'}`}
-                </p>
-                <p className="text-xs text-textMuted">
-                  {hasAccepted
-                    ? 'Cambia el estado de todos tus pedidos tomados a En camino'
-                    : 'Pulsa para marcar todas tus entregas activas como entregadas'}
-                </p>
+                <p className="text-sm font-bold text-textMain">{labelText}</p>
+                <p className="text-xs text-textMuted">{descText}</p>
               </div>
             </div>
             <button
               type="button"
-              onClick={() =>
-                hasAccepted ? store.startTripForAcceptedOrders() : store.completeTripForInTransitOrders()
-              }
+              onClick={handleAction}
               className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 bg-primary hover:bg-primaryHover text-white font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-primary/20"
             >
               <Truck size={18} />
-              <span>
-                {hasAccepted
-                  ? 'Comenzar viaje'
-                  : inTransitOrders.length === 1
-                    ? 'Marcar como entregado'
-                    : 'Marcar todos como entregados'}
-              </span>
+              <span>{btnText}</span>
             </button>
           </div>
         );
