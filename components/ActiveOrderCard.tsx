@@ -310,7 +310,7 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
           onClick={() => onAction(order.id, 'next_status')}
           className="w-full min-h-[46px] bg-primary hover:bg-primaryHover text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors active:scale-[0.99]"
         >
-          {order.status === OrderStatus.IN_TRANSIT ? 'Finalizar Entrega' : 'Iniciar Recorrido'}
+          {order.status === OrderStatus.IN_TRANSIT ? 'Marcar como Entregado' : 'Iniciar Recorrido'}
         </button>
 
         <button

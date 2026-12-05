@@ -14,7 +14,6 @@ const ALLOWED_APP_STATUSES = new Set([
   'accepted',
   'in_transit',
   'delivered',
-  'completed',
   'cancelled',
 ]);
 
@@ -32,12 +31,8 @@ const APP_TO_WOO_STATUS: Record<string, { wooStatus: string; note: string }> = {
     note: 'El repartidor inició el recorrido hacia el cliente.',
   },
   delivered: {
-    wooStatus: 'completed',
+    wooStatus: 'delivered',
     note: 'Pedido entregado al cliente por el repartidor.',
-  },
-  completed: {
-    wooStatus: 'completed',
-    note: 'Entrega confirmada y completada en Merqba Delivery.',
   },
   cancelled: {
     wooStatus: 'cancelled',
@@ -635,18 +630,65 @@ async function startServer() {
 
   app.use(express.json({ limit: '100kb' }));
 
-  app.get('/api/health', (_req: Request, res: Response) => {
+  function normalizeCandidateWooUrl(raw: string): string | null {
+    if (!raw || /^c[ks]_/i.test(raw)) return null;
+    const candidate = !/^https?:\/\//i.test(raw) && raw.includes('.') ? `https://${raw}` : raw;
+    const parsed = parseSafeHttpUrl(candidate.replace(/\/wp-json.*$/i, ''));
+    if (!parsed) return null;
+    try {
+      const host = new URL(parsed).hostname;
+      if (!host.includes('.')) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function resolveWooCommerceConfig(): {
+    wooBaseUrl: string | null;
+    consumerKey: string;
+    consumerSecret: string;
+    issue: 'missing_all' | 'invalid_url' | 'missing_keys' | null;
+  } {
     const rawUrl = sanitizeEnvValue(process.env.WOOCOMMERCE_URL);
-    const ck = sanitizeEnvValue(process.env.WOOCOMMERCE_CONSUMER_KEY);
-    const cs = sanitizeEnvValue(process.env.WOOCOMMERCE_CONSUMER_SECRET);
-    const normalizedUrl =
-      rawUrl && !/^https?:\/\//i.test(rawUrl) && rawUrl.includes('.') && !/^c[ks]_/i.test(rawUrl)
-        ? `https://${rawUrl}`
-        : rawUrl;
-    const parsedUrl = parseSafeHttpUrl(normalizedUrl.replace(/\/wp-json.*$/i, ''));
-    const validHost = parsedUrl ? new URL(parsedUrl).hostname.includes('.') : false;
-    const wooConfigured = Boolean(parsedUrl && validHost && ck && cs);
-    res.json({ ok: true, wooConfigured });
+    const rawKey = sanitizeEnvValue(process.env.WOOCOMMERCE_CONSUMER_KEY);
+    const rawSecret = sanitizeEnvValue(process.env.WOOCOMMERCE_CONSUMER_SECRET);
+    const allValues = [rawUrl, rawKey, rawSecret].filter(Boolean);
+
+    if (allValues.length === 0) {
+      return { wooBaseUrl: null, consumerKey: '', consumerSecret: '', issue: 'missing_all' };
+    }
+
+    const wooBaseUrl =
+      normalizeCandidateWooUrl(rawUrl) ||
+      normalizeCandidateWooUrl(rawKey) ||
+      normalizeCandidateWooUrl(rawSecret) ||
+      'https://merqba.com';
+
+    const consumerKey =
+      (rawKey && !normalizeCandidateWooUrl(rawKey) && /^ck_/i.test(rawKey) ? rawKey : '') ||
+      allValues.find((v) => /^ck_/i.test(v)) ||
+      (rawKey && !normalizeCandidateWooUrl(rawKey) ? rawKey : '');
+
+    const consumerSecret =
+      (rawSecret && !normalizeCandidateWooUrl(rawSecret) && /^cs_/i.test(rawSecret) ? rawSecret : '') ||
+      allValues.find((v) => /^cs_/i.test(v)) ||
+      (rawSecret && !normalizeCandidateWooUrl(rawSecret) ? rawSecret : '');
+
+    if (!consumerKey || !consumerSecret) {
+      return { wooBaseUrl, consumerKey, consumerSecret, issue: 'missing_keys' };
+    }
+
+    return { wooBaseUrl, consumerKey, consumerSecret, issue: null };
+  }
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    const woo = resolveWooCommerceConfig();
+    res.json({
+      ok: true,
+      wooConfigured: woo.issue === null,
+      ...(woo.issue ? { wooIssue: woo.issue } : {}),
+    });
   });
 
   app.get('/api/auth/session', async (req: Request, res: Response) => {
@@ -1069,16 +1111,22 @@ async function startServer() {
       }
 
       const appStatus = String(req.body?.status || '').trim().toLowerCase();
+      if (appStatus === 'completed') {
+        res.status(403).json({
+          configured: true,
+          synced: false,
+          error: 'El repartidor no puede completar el pedido; solo puede marcarlo como entregado.',
+        });
+        return;
+      }
       if (!ALLOWED_APP_STATUSES.has(appStatus)) {
         res.status(400).json({ error: 'Estado de pedido no permitido.' });
         return;
       }
 
-      const rawWooUrl = sanitizeEnvValue(process.env.WOOCOMMERCE_URL);
-      const consumerKey = sanitizeEnvValue(process.env.WOOCOMMERCE_CONSUMER_KEY);
-      const consumerSecret = sanitizeEnvValue(process.env.WOOCOMMERCE_CONSUMER_SECRET);
+      const { wooBaseUrl, consumerKey, consumerSecret, issue } = resolveWooCommerceConfig();
 
-      if (!rawWooUrl || !consumerKey || !consumerSecret) {
+      if (issue === 'missing_all' || issue === 'missing_keys') {
         res.status(503).json({
           configured: false,
           synced: false,
@@ -1088,37 +1136,34 @@ async function startServer() {
         return;
       }
 
-      const normalizedWooUrl =
-        !/^https?:\/\//i.test(rawWooUrl) && rawWooUrl.includes('.') && !/^c[ks]_/i.test(rawWooUrl)
-          ? `https://${rawWooUrl}`
-          : rawWooUrl;
-      const wooBaseUrl = parseSafeHttpUrl(normalizedWooUrl.replace(/\/wp-json.*$/i, ''));
-      const validDomain = wooBaseUrl ? new URL(wooBaseUrl).hostname.includes('.') : false;
-
-      if (!wooBaseUrl || !validDomain) {
+      if (!wooBaseUrl || issue === 'invalid_url') {
         res.status(400).json({
           configured: true,
           synced: false,
           error:
-            'WOOCOMMERCE_URL no tiene una URL válida (por ejemplo https://merqba.com). Revisa que no hayas pegado ahí la clave ck_.',
+            'Falta la dirección web de tu tienda en WOOCOMMERCE_URL (ejemplo: https://merqba.com).',
         });
         return;
       }
 
       const mapping = APP_TO_WOO_STATUS[appStatus];
       const basicAuth = Buffer.from(`${consumerKey}:${consumerSecret}`).toString('base64');
+      const driverName =
+        req.driverUser?.username || req.driverUser?.email || req.driverUser?.id || '';
+      const metaData = [
+        { key: '_merqba_delivery_status', value: appStatus },
+        { key: '_merqba_driver', value: driverName },
+      ];
       const payloadBody = JSON.stringify({
         status: mapping.wooStatus,
-        meta_data: [
-          { key: '_merqba_delivery_status', value: appStatus },
-          {
-            key: '_merqba_driver',
-            value: req.driverUser?.username || req.driverUser?.email || req.driverUser?.id || '',
-          },
-        ],
+        meta_data: metaData,
       });
 
-      const sendWooOrderUpdate = async (method: 'PUT' | 'POST', useQueryAuth: boolean) => {
+      const sendWooOrderUpdate = async (
+        method: 'PUT' | 'POST',
+        useQueryAuth: boolean,
+        body: string
+      ) => {
         const endpoint = useQueryAuth
           ? `${wooBaseUrl}/wp-json/wc/v3/orders/${orderId}?consumer_key=${encodeURIComponent(consumerKey)}&consumer_secret=${encodeURIComponent(consumerSecret)}`
           : `${wooBaseUrl}/wp-json/wc/v3/orders/${orderId}`;
@@ -1127,33 +1172,10 @@ async function startServer() {
           'User-Agent': 'MerqbaDelivery/1.0',
           ...(useQueryAuth ? {} : { Authorization: `Basic ${basicAuth}` }),
         };
-        return fetch(endpoint, { method, headers, body: payloadBody });
+        return fetch(endpoint, { method, headers, body });
       };
 
-      try {
-        let wooResponse = await sendWooOrderUpdate('PUT', false);
-
-        if (wooResponse.status === 401 || wooResponse.status === 403 || wooResponse.status === 405) {
-          wooResponse = await sendWooOrderUpdate('POST', wooResponse.status === 401 || wooResponse.status === 403);
-        }
-
-        if (!wooResponse.ok) {
-          let detail = '';
-          try {
-            const errJson = (await wooResponse.json()) as { message?: string };
-            if (errJson?.message) detail = ` (${errJson.message})`;
-          } catch {
-            // ignore non-JSON body
-          }
-          res.status(502).json({
-            configured: true,
-            synced: false,
-            error: `WooCommerce respondió con estado ${wooResponse.status}${detail}.`,
-          });
-          return;
-        }
-
-        // Best-effort internal order note for Dokan / WooCommerce store admin visibility
+      const addOrderNote = () =>
         fetch(
           `${wooBaseUrl}/wp-json/wc/v3/orders/${orderId}/notes?consumer_key=${encodeURIComponent(consumerKey)}&consumer_secret=${encodeURIComponent(consumerSecret)}`,
           {
@@ -1168,6 +1190,61 @@ async function startServer() {
             }),
           }
         ).catch(() => {});
+
+      try {
+        let wooResponse = await sendWooOrderUpdate('PUT', false, payloadBody);
+
+        if (wooResponse.status === 401 || wooResponse.status === 403 || wooResponse.status === 405) {
+          wooResponse = await sendWooOrderUpdate(
+            'POST',
+            wooResponse.status === 401 || wooResponse.status === 403,
+            payloadBody
+          );
+        }
+
+        if (!wooResponse.ok) {
+          let detail = '';
+          let errCode = '';
+          try {
+            const errJson = (await wooResponse.json()) as { code?: string; message?: string };
+            if (errJson?.code) errCode = errJson.code;
+            if (errJson?.message) detail = ` (${errJson.message})`;
+          } catch {
+            // ignore non-JSON body
+          }
+
+          // If 'delivered' custom status is not yet registered in WordPress/WooCommerce,
+          // save delivery metadata and internal note without prematurely marking the order as completed.
+          if (
+            wooResponse.status === 400 &&
+            mapping.wooStatus === 'delivered' &&
+            (errCode === 'rest_invalid_param' || detail.toLowerCase().includes('status'))
+          ) {
+            await sendWooOrderUpdate(
+              'POST',
+              true,
+              JSON.stringify({ meta_data: metaData })
+            ).catch(() => {});
+            addOrderNote();
+            res.status(422).json({
+              configured: true,
+              synced: false,
+              error:
+                'WooCommerce aún no tiene creado el estado "delivered". Se guardó la nota de entrega sin marcarlo como completado.',
+            });
+            return;
+          }
+
+          res.status(502).json({
+            configured: true,
+            synced: false,
+            error: `WooCommerce respondió con estado ${wooResponse.status}${detail}.`,
+          });
+          return;
+        }
+
+        // Best-effort internal order note for Dokan / WooCommerce store admin visibility
+        addOrderNote();
 
         res.json({
           configured: true,

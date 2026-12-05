@@ -64,6 +64,7 @@ const useAppStore = () => {
   const [handledOrderIds, setHandledOrderIds] = useState<string[]>([]);
   const ordersRef = useRef<Order[]>(orders);
   const transactionsRef = useRef<Transaction[]>(transactions);
+  const handledOrderIdsRef = useRef<string[]>(handledOrderIds);
 
   useEffect(() => {
     ordersRef.current = orders;
@@ -72,6 +73,10 @@ const useAppStore = () => {
   useEffect(() => {
     transactionsRef.current = transactions;
   }, [transactions]);
+
+  useEffect(() => {
+    handledOrderIdsRef.current = handledOrderIds;
+  }, [handledOrderIds]);
 
   useEffect(() => {
     let active = true;
@@ -206,6 +211,37 @@ const useAppStore = () => {
     const allCancelled = liveOrders.filter((o) => o.status === OrderStatus.CANCELLED);
     revertCancelledEarnings(allCancelled);
 
+    // Credit earnings when WooCommerce / store marks a driver-handled order as completed
+    const creditedNumbers = new Set(
+      transactionsRef.current.filter((t) => t.type === 'earning' && t.orderId).map((t) => t.orderId!)
+    );
+    const newlyCompleted = liveOrders.filter((o) => {
+      if (o.status !== OrderStatus.COMPLETED) return false;
+      if (!handledOrderIdsRef.current.includes(o.id)) return false;
+      if (creditedNumbers.has(o.orderNumber)) return false;
+      const prev = prevById.get(o.id);
+      return prev ? prev.status !== OrderStatus.COMPLETED : true;
+    });
+
+    if (newlyCompleted.length > 0) {
+      const addedTxs: Transaction[] = newlyCompleted.map((o, idx) => ({
+        id: `t-${Date.now()}-${idx}`,
+        type: 'earning',
+        amount: o.earnings,
+        status: 'completed',
+        date: new Date().toISOString(),
+        orderId: o.orderNumber,
+      }));
+      const addedAmount = newlyCompleted.reduce((sum, o) => sum + (Number(o.earnings) || 0), 0);
+      setTransactions((curr) => [...addedTxs, ...curr]);
+      setDriver((d) => ({
+        ...d,
+        balance: d.balance + addedAmount,
+        totalEarned: d.totalEarned + addedAmount,
+        totalDeliveries: d.totalDeliveries + newlyCompleted.length,
+      }));
+    }
+
     if (newlyCancelled.length > 0) {
       const list = newlyCancelled.map((o) => o.orderNumber).join(', ');
       showToast(`Pedido ${list} cancelado por el cliente (no cuenta como ganancia).`, 'error');
@@ -305,6 +341,7 @@ const useAppStore = () => {
   };
 
   const updateOrderStatus = (orderId: string, newStatus: OrderStatus) => {
+    if (newStatus === OrderStatus.COMPLETED) return;
     const target = ordersRef.current.find((o) => o.id === orderId);
     if (!target) return;
     if (target.status === OrderStatus.CANCELLED && newStatus !== OrderStatus.CANCELLED) {
@@ -322,25 +359,8 @@ const useAppStore = () => {
     setOrders((prev) =>
       prev.map((o) => {
         if (o.id === orderId) {
-          if (newStatus === OrderStatus.COMPLETED && o.status !== OrderStatus.COMPLETED && o.status !== OrderStatus.CANCELLED) {
-            const newTx: Transaction = {
-              id: `t-${Date.now()}`,
-              type: 'earning',
-              amount: o.earnings,
-              status: 'completed',
-              date: new Date().toISOString(),
-              orderId: o.orderNumber,
-            };
-            setTransactions((curr) => [newTx, ...curr]);
-            setDriver((d) => ({
-              ...d,
-              balance: d.balance + o.earnings,
-              totalEarned: d.totalEarned + o.earnings,
-              totalDeliveries: d.totalDeliveries + 1,
-            }));
-            showToast(`+${o.earnings.toFixed(2)} ${o.currency || 'USD'} acreditados por pedido ${o.orderNumber}.`);
-          } else if (newStatus === OrderStatus.DELIVERED) {
-            showToast(`Pedido ${o.orderNumber} entregado y movido al historial.`);
+          if (newStatus === OrderStatus.DELIVERED) {
+            showToast(`Pedido ${o.orderNumber} marcado como entregado.`);
           } else if (newStatus === OrderStatus.IN_TRANSIT) {
             showToast(`Pedido ${o.orderNumber} en camino.`);
           } else if (newStatus === OrderStatus.CANCELLED) {
@@ -924,8 +944,8 @@ const MyOrders = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                 {hasAccepted
                   ? 'Comenzar viaje'
                   : inTransitOrders.length === 1
-                    ? 'Finalizar entrega'
-                    : 'Finalizar todas las entregas'}
+                    ? 'Marcar como entregado'
+                    : 'Marcar todos como entregados'}
               </span>
             </button>
           </div>
@@ -1062,18 +1082,7 @@ const History = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filteredHistory.map((order) => (
-            <div key={order.id} className="flex flex-col gap-2">
-              <OrderCard order={order} onAction={() => {}} variant="compact" />
-              {order.status === OrderStatus.DELIVERED && (
-                <button
-                  type="button"
-                  onClick={() => store.updateOrderStatus(order.id, OrderStatus.COMPLETED)}
-                  className="min-h-[40px] w-full bg-surfaceElevated hover:bg-success/15 border border-surfaceHighlight hover:border-success/40 text-success text-xs font-semibold rounded-xl transition-colors"
-                >
-                  Confirmar recepción del cliente (Liberar pago)
-                </button>
-              )}
-            </div>
+            <OrderCard key={order.id} order={order} onAction={() => {}} variant="compact" />
           ))}
         </div>
       )}
