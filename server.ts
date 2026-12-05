@@ -115,11 +115,280 @@ function loadSupabasePublicConfig(): { url: string; key: string } | null {
   return { url: safeUrl, key: rawKey };
 }
 
+const COOKIE_ACCESS_TOKEN = 'merqba_at';
+const COOKIE_REFRESH_TOKEN = 'merqba_rt';
+const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
+
+interface SupabaseUserPayload {
+  id: string;
+  email?: string;
+  user_metadata?: {
+    username?: string;
+    full_name?: string;
+    phone?: string;
+    vehicle_type?: string;
+    license_plate?: string;
+    avatar_url?: string;
+  };
+}
+
+interface SupabaseTokenPayload {
+  access_token?: string;
+  refresh_token?: string;
+  user?: SupabaseUserPayload;
+  error_description?: string;
+  msg?: string;
+  message?: string;
+}
+
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie;
+  if (!header) return {};
+  const cookies: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const eqIndex = part.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = part.slice(0, eqIndex).trim();
+    const rawValue = part.slice(eqIndex + 1).trim();
+    try {
+      cookies[key] = decodeURIComponent(rawValue);
+    } catch {
+      cookies[key] = rawValue;
+    }
+  }
+  return cookies;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return Boolean(req.secure || forwardedProto === 'https');
+}
+
+function serializeCookie(
+  name: string,
+  value: string,
+  maxAgeSeconds: number,
+  isHttps: boolean
+): string {
+  const parts = [
+    `${name}=${encodeURIComponent(value)}`,
+    'Path=/',
+    `Max-Age=${maxAgeSeconds}`,
+    'HttpOnly',
+  ];
+  if (isHttps) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+function setSessionCookies(
+  req: Request,
+  res: Response,
+  accessToken: string,
+  refreshToken?: string
+): void {
+  const https = isHttpsRequest(req);
+  const cookiesToSet = [
+    serializeCookie(COOKIE_ACCESS_TOKEN, accessToken, COOKIE_MAX_AGE_SECONDS, https),
+  ];
+  if (refreshToken) {
+    cookiesToSet.push(
+      serializeCookie(COOKIE_REFRESH_TOKEN, refreshToken, COOKIE_MAX_AGE_SECONDS, https)
+    );
+  }
+  res.setHeader('Set-Cookie', cookiesToSet);
+}
+
+function clearSessionCookies(req: Request, res: Response): void {
+  const https = isHttpsRequest(req);
+  res.setHeader('Set-Cookie', [
+    serializeCookie(COOKIE_ACCESS_TOKEN, '', 0, https),
+    serializeCookie(COOKIE_REFRESH_TOKEN, '', 0, https),
+  ]);
+}
+
+function verifyCsrfProtection(req: Request): boolean {
+  const originHeader = req.headers.origin;
+  const candidateHosts = [
+    ...String(req.headers['x-forwarded-host'] || '').split(','),
+    ...String(req.headers.host || '').split(','),
+  ]
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (originHeader) {
+    try {
+      const originHost = new URL(originHeader).host.toLowerCase();
+      if (!candidateHosts.includes(originHost)) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  const customHeader = String(req.headers['x-requested-with'] || '').trim();
+  return Boolean(originHeader || customHeader);
+}
+
+async function fetchSupabaseUser(
+  supabaseConfig: { url: string; key: string },
+  accessToken: string
+): Promise<SupabaseUserPayload | null> {
+  try {
+    const res = await fetch(`${supabaseConfig.url}/auth/v1/user`, {
+      headers: {
+        apikey: supabaseConfig.key,
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as SupabaseUserPayload;
+    return data?.id ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function refreshSupabaseSession(
+  supabaseConfig: { url: string; key: string },
+  refreshToken: string
+): Promise<SupabaseTokenPayload | null> {
+  try {
+    const res = await fetch(`${supabaseConfig.url}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST',
+      headers: {
+        apikey: supabaseConfig.key,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as SupabaseTokenPayload;
+    return data?.access_token && data?.user?.id ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveUsernameToEmail(
+  supabaseConfig: { url: string; key: string },
+  username: string
+): Promise<string | null> {
+  try {
+    const res = await fetch(
+      `${supabaseConfig.url}/rest/v1/Repartidores?username=ilike.${encodeURIComponent(username.trim())}&select=email&limit=1`,
+      {
+        headers: {
+          apikey: supabaseConfig.key,
+        },
+      }
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{ email?: string }>;
+    return rows?.[0]?.email || null;
+  } catch {
+    return null;
+  }
+}
+
+async function buildDriverProfilePatch(
+  supabaseConfig: { url: string; key: string },
+  user: SupabaseUserPayload,
+  accessToken: string,
+  fallbackUsername?: string
+): Promise<Record<string, unknown>> {
+  const meta = user.user_metadata || {};
+  let tableData: {
+    username?: string;
+    full_name?: string;
+    phone?: string;
+    vehicle_type?: string;
+    license_plate?: string;
+  } = {};
+  let affiliatedBusinesses: Array<{
+    id: string;
+    name: string;
+    email?: string;
+    status: 'active' | 'pending';
+  }> = [];
+
+  try {
+    const [repRes, bizRes] = await Promise.all([
+      fetch(
+        `${supabaseConfig.url}/rest/v1/Repartidores?id=eq.${encodeURIComponent(user.id)}&select=username,full_name,phone,vehicle_type,license_plate&limit=1`,
+        {
+          headers: {
+            apikey: supabaseConfig.key,
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+      ),
+      fetch(
+        `${supabaseConfig.url}/rest/v1/NegociosAfiliados?repartidor_id=eq.${encodeURIComponent(user.id)}&select=id,business_name,business_email,status&order=created_at.desc`,
+        {
+          headers: {
+            apikey: supabaseConfig.key,
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+      ),
+    ]);
+
+    if (repRes.ok) {
+      const repRows = (await repRes.json()) as Array<typeof tableData>;
+      if (repRows?.[0]) tableData = repRows[0];
+    }
+    if (bizRes.ok) {
+      const bizRows = (await bizRes.json()) as Array<{
+        id: string;
+        business_name: string;
+        business_email?: string | null;
+        status: string;
+      }>;
+      affiliatedBusinesses = bizRows.map((b) => ({
+        id: b.id,
+        name: b.business_name,
+        email: b.business_email || undefined,
+        status: b.status === 'pending' ? 'pending' : 'active',
+      }));
+    }
+  } catch {
+    // Non-blocking profile enrichment
+  }
+
+  const username =
+    tableData.username ||
+    meta.username ||
+    fallbackUsername ||
+    user.email?.split('@')[0] ||
+    'repartidor';
+
+  return {
+    id: user.id,
+    username,
+    name: tableData.full_name || meta.full_name || username || 'Repartidor',
+    email: user.email || '',
+    phone: tableData.phone || meta.phone || '',
+    vehicleType: tableData.vehicle_type || meta.vehicle_type,
+    licensePlate: tableData.license_plate || meta.license_plate,
+    ...(meta.avatar_url ? { avatar: meta.avatar_url } : {}),
+    affiliatedBusinesses,
+  };
+}
+
 interface AuthenticatedRequest extends Request {
   driverUser?: {
     id: string;
     email?: string;
     username?: string;
+    accessToken: string;
   };
 }
 
@@ -130,10 +399,14 @@ async function requireAuthenticatedDriver(
 ): Promise<void> {
   const authHeader = req.headers.authorization || '';
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  const token = match?.[1]?.trim();
+  const bearerToken = match?.[1]?.trim();
+  const cookies = parseCookies(req);
+  const cookieToken = cookies[COOKIE_ACCESS_TOKEN];
+  const cookieRefresh = cookies[COOKIE_REFRESH_TOKEN];
 
-  if (!token) {
-    res.status(401).json({ error: 'Sesión requerida para actualizar pedidos en WooCommerce.' });
+  const isCookieAuth = !bearerToken && Boolean(cookieToken || cookieRefresh);
+  if (isCookieAuth && !verifyCsrfProtection(req)) {
+    res.status(403).json({ error: 'Solicitud rechazada por verificación de origen.' });
     return;
   }
 
@@ -143,39 +416,30 @@ async function requireAuthenticatedDriver(
     return;
   }
 
-  try {
-    const userResponse = await fetch(`${supabaseConfig.url}/auth/v1/user`, {
-      headers: {
-        apikey: supabaseConfig.key,
-        Authorization: `Bearer ${token}`,
-      },
-    });
+  let activeToken = bearerToken || cookieToken || '';
+  let userData = activeToken ? await fetchSupabaseUser(supabaseConfig, activeToken) : null;
 
-    if (!userResponse.ok) {
-      res.status(401).json({ error: 'Sesión inválida o expirada. Inicia sesión nuevamente.' });
-      return;
+  if (!userData && cookieRefresh) {
+    const refreshed = await refreshSupabaseSession(supabaseConfig, cookieRefresh);
+    if (refreshed?.access_token && refreshed.user) {
+      activeToken = refreshed.access_token;
+      userData = refreshed.user;
+      setSessionCookies(req, res, refreshed.access_token, refreshed.refresh_token || cookieRefresh);
     }
-
-    const userData = (await userResponse.json()) as {
-      id?: string;
-      email?: string;
-      user_metadata?: { username?: string };
-    };
-
-    if (!userData?.id) {
-      res.status(401).json({ error: 'No se pudo verificar la identidad del repartidor.' });
-      return;
-    }
-
-    req.driverUser = {
-      id: userData.id,
-      email: userData.email,
-      username: userData.user_metadata?.username,
-    };
-    next();
-  } catch {
-    res.status(502).json({ error: 'No se pudo validar la sesión con Supabase.' });
   }
+
+  if (!userData?.id || !activeToken) {
+    res.status(401).json({ error: 'Sesión inválida o expirada. Inicia sesión nuevamente.' });
+    return;
+  }
+
+  req.driverUser = {
+    id: userData.id,
+    email: userData.email,
+    username: userData.user_metadata?.username,
+    accessToken: activeToken,
+  };
+  next();
 }
 
 async function startServer() {
@@ -191,6 +455,345 @@ async function startServer() {
         sanitizeEnvValue(process.env.WOOCOMMERCE_CONSUMER_SECRET)
     );
     res.json({ ok: true, wooConfigured });
+  });
+
+  app.get('/api/auth/session', async (req: Request, res: Response) => {
+    const supabaseConfig = loadSupabasePublicConfig();
+    if (!supabaseConfig) {
+      res.json({ authenticated: false });
+      return;
+    }
+
+    const cookies = parseCookies(req);
+    let accessToken = cookies[COOKIE_ACCESS_TOKEN] || '';
+    const refreshToken = cookies[COOKIE_REFRESH_TOKEN] || '';
+
+    if (!accessToken && !refreshToken) {
+      res.json({ authenticated: false });
+      return;
+    }
+
+    let user = accessToken ? await fetchSupabaseUser(supabaseConfig, accessToken) : null;
+
+    if (!user && refreshToken) {
+      const refreshed = await refreshSupabaseSession(supabaseConfig, refreshToken);
+      if (refreshed?.access_token && refreshed.user) {
+        accessToken = refreshed.access_token;
+        user = refreshed.user;
+        setSessionCookies(req, res, refreshed.access_token, refreshed.refresh_token || refreshToken);
+      }
+    }
+
+    if (!user || !accessToken) {
+      clearSessionCookies(req, res);
+      res.json({ authenticated: false });
+      return;
+    }
+
+    const profilePatch = await buildDriverProfilePatch(supabaseConfig, user, accessToken);
+    res.json({
+      authenticated: true,
+      session: {
+        accessToken,
+        userId: user.id,
+        username: String(profilePatch.username || 'repartidor'),
+        email: user.email || '',
+      },
+      profilePatch,
+    });
+  });
+
+  app.post('/api/auth/login', async (req: Request, res: Response) => {
+    if (!verifyCsrfProtection(req)) {
+      res.status(403).json({ error: 'Solicitud rechazada por verificación de origen.' });
+      return;
+    }
+
+    const supabaseConfig = loadSupabasePublicConfig();
+    if (!supabaseConfig) {
+      res.status(503).json({ error: 'La configuración de Supabase no está disponible.' });
+      return;
+    }
+
+    const identifier = String(req.body?.identifier || '').trim();
+    const password = String(req.body?.password || '');
+
+    if (!identifier || !password) {
+      res.status(400).json({ error: 'Ingresa tu nombre de usuario (o correo) y contraseña.' });
+      return;
+    }
+
+    let emailToUse = identifier;
+    if (!identifier.includes('@')) {
+      const resolvedEmail = await resolveUsernameToEmail(supabaseConfig, identifier);
+      if (!resolvedEmail) {
+        res.status(401).json({
+          error:
+            'No encontramos ese nombre de usuario en Supabase. Verifica tus datos o ingresa tu correo.',
+        });
+        return;
+      }
+      emailToUse = resolvedEmail;
+    }
+
+    try {
+      const authRes = await fetch(`${supabaseConfig.url}/auth/v1/token?grant_type=password`, {
+        method: 'POST',
+        headers: {
+          apikey: supabaseConfig.key,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: emailToUse,
+          password,
+        }),
+      });
+
+      const data = (await authRes.json()) as SupabaseTokenPayload;
+
+      if (!authRes.ok || !data.access_token || !data.user) {
+        const rawMsg = (data.error_description || data.msg || data.message || '').toLowerCase();
+        if (rawMsg.includes('email not confirmed')) {
+          res.status(401).json({
+            error:
+              'Tu cuenta aún requiere confirmación de correo. Revisa tu bandeja de entrada antes de iniciar sesión.',
+          });
+          return;
+        }
+        res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
+        return;
+      }
+
+      setSessionCookies(req, res, data.access_token, data.refresh_token);
+      const fallbackUsername = !identifier.includes('@') ? identifier : undefined;
+      const profilePatch = await buildDriverProfilePatch(
+        supabaseConfig,
+        data.user,
+        data.access_token,
+        fallbackUsername
+      );
+
+      res.json({
+        session: {
+          accessToken: data.access_token,
+          userId: data.user.id,
+          username: String(profilePatch.username || fallbackUsername || 'repartidor'),
+          email: data.user.email || emailToUse,
+        },
+        profilePatch,
+      });
+    } catch {
+      res.status(502).json({ error: 'No se pudo conectar con Supabase Auth.' });
+    }
+  });
+
+  app.post('/api/auth/register', async (req: Request, res: Response) => {
+    if (!verifyCsrfProtection(req)) {
+      res.status(403).json({ error: 'Solicitud rechazada por verificación de origen.' });
+      return;
+    }
+
+    const supabaseConfig = loadSupabasePublicConfig();
+    if (!supabaseConfig) {
+      res.status(503).json({ error: 'La configuración de Supabase no está disponible.' });
+      return;
+    }
+
+    const username = String(req.body?.username || '').trim();
+    const fullName = String(req.body?.fullName || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const phone = String(req.body?.phone || '').trim();
+    const password = String(req.body?.password || '');
+    const vehicleType = String(req.body?.vehicleType || '').trim();
+    const licensePlate = String(req.body?.licensePlate || '').trim();
+
+    if (!username || !fullName || !email || !password) {
+      res.status(400).json({ error: 'Completa todos los campos obligatorios del registro.' });
+      return;
+    }
+
+    try {
+      const signupRes = await fetch(`${supabaseConfig.url}/auth/v1/signup`, {
+        method: 'POST',
+        headers: {
+          apikey: supabaseConfig.key,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email,
+          password,
+          data: {
+            username,
+            full_name: fullName,
+            phone,
+            vehicle_type: vehicleType,
+            license_plate: licensePlate,
+          },
+        }),
+      });
+
+      const data = (await signupRes.json()) as SupabaseTokenPayload & { id?: string };
+
+      if (!signupRes.ok) {
+        const rawMsg = (data.error_description || data.msg || data.message || '').toLowerCase();
+        if (rawMsg.includes('already registered') || rawMsg.includes('user already exists')) {
+          res.status(409).json({ error: 'Ese correo electrónico ya está registrado en Supabase.' });
+          return;
+        }
+        if (rawMsg.includes('password')) {
+          res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres.' });
+          return;
+        }
+        res
+          .status(signupRes.status)
+          .json({ error: data.msg || data.message || 'No se pudo completar el registro en Supabase.' });
+        return;
+      }
+
+      const userId = data.user?.id || data.id || '';
+      const accessToken = data.access_token || '';
+      const refreshToken = data.refresh_token || '';
+
+      if (userId && accessToken) {
+        fetch(`${supabaseConfig.url}/rest/v1/Repartidores`, {
+          method: 'POST',
+          headers: {
+            apikey: supabaseConfig.key,
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            Prefer: 'return=minimal',
+          },
+          body: JSON.stringify({
+            id: userId,
+            username,
+            full_name: fullName,
+            email,
+            phone,
+            vehicle_type: vehicleType || null,
+            license_plate: licensePlate || null,
+          }),
+        }).catch(() => {});
+      }
+
+      const profilePatch = {
+        id: userId || 'driver-registered',
+        username,
+        name: fullName,
+        email,
+        phone,
+        vehicleType,
+        licensePlate,
+        affiliatedBusinesses: [],
+      };
+
+      if (accessToken && userId) {
+        setSessionCookies(req, res, accessToken, refreshToken);
+        res.json({
+          session: {
+            accessToken,
+            userId,
+            username,
+            email,
+          },
+          requiresEmailConfirmation: false,
+          profilePatch,
+        });
+        return;
+      }
+
+      res.json({
+        session: null,
+        requiresEmailConfirmation: true,
+        profilePatch,
+      });
+    } catch {
+      res.status(502).json({ error: 'No se pudo conectar con Supabase Auth.' });
+    }
+  });
+
+  app.put(
+    '/api/auth/profile',
+    requireAuthenticatedDriver,
+    async (req: AuthenticatedRequest, res: Response) => {
+      if (!verifyCsrfProtection(req)) {
+        res.status(403).json({ error: 'Solicitud rechazada por verificación de origen.' });
+        return;
+      }
+
+      const supabaseConfig = loadSupabasePublicConfig();
+      const accessToken = req.driverUser?.accessToken;
+      const userId = req.driverUser?.id;
+      if (!supabaseConfig || !accessToken || !userId) {
+        res.status(401).json({ error: 'Sesión requerida.' });
+        return;
+      }
+
+      const fullName =
+        typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : undefined;
+      const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : undefined;
+
+      try {
+        await fetch(`${supabaseConfig.url}/auth/v1/user`, {
+          method: 'PUT',
+          headers: {
+            apikey: supabaseConfig.key,
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            data: {
+              ...(fullName !== undefined ? { full_name: fullName } : {}),
+              ...(phone !== undefined ? { phone } : {}),
+            },
+          }),
+        });
+
+        await fetch(`${supabaseConfig.url}/rest/v1/Repartidores?id=eq.${encodeURIComponent(userId)}`, {
+          method: 'PATCH',
+          headers: {
+            apikey: supabaseConfig.key,
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            Prefer: 'return=minimal',
+          },
+          body: JSON.stringify({
+            ...(fullName !== undefined ? { full_name: fullName } : {}),
+            ...(phone !== undefined ? { phone } : {}),
+            updated_at: new Date().toISOString(),
+          }),
+        });
+
+        res.json({ ok: true });
+      } catch {
+        res.status(502).json({ error: 'No se pudo actualizar el perfil en Supabase.' });
+      }
+    }
+  );
+
+  app.post('/api/auth/logout', async (req: Request, res: Response) => {
+    if (!verifyCsrfProtection(req)) {
+      res.status(403).json({ error: 'Solicitud rechazada por verificación de origen.' });
+      return;
+    }
+
+    const cookies = parseCookies(req);
+    const authHeader = req.headers.authorization || '';
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    const accessToken = match?.[1]?.trim() || cookies[COOKIE_ACCESS_TOKEN];
+    const supabaseConfig = loadSupabasePublicConfig();
+
+    if (supabaseConfig && accessToken) {
+      await fetch(`${supabaseConfig.url}/auth/v1/logout`, {
+        method: 'POST',
+        headers: {
+          apikey: supabaseConfig.key,
+          Authorization: `Bearer ${accessToken}`,
+        },
+      }).catch(() => {});
+    }
+
+    clearSessionCookies(req, res);
+    res.json({ ok: true });
   });
 
   app.post(

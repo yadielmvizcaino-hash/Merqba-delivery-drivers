@@ -10,6 +10,7 @@ import {
   loginWithSupabase,
   logoutFromSupabase,
   registerWithSupabase,
+  restoreSessionFromCookies,
   updateSupabaseDriverMetadata,
 } from './services/supabaseAuth';
 import { updateWooCommerceOrderStatus } from './services/woocommerceClient';
@@ -52,6 +53,7 @@ import {
 // --- State Management Hook ---
 const useAppStore = () => {
   const supabaseEnabled = isSupabaseConfigured();
+  const [authChecking, setAuthChecking] = useState(true);
   const [session, setSession] = useState<AuthSession | null>(null);
   const [driver, setDriver] = useState<DriverProfile>(MOCK_DRIVER);
   const [orders, setOrders] = useState<Order[]>(() => (supabaseEnabled ? [] : MOCK_ORDERS));
@@ -59,6 +61,27 @@ const useAppStore = () => {
   const [loading, setLoading] = useState(supabaseEnabled);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
   const [handledOrderIds, setHandledOrderIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    restoreSessionFromCookies()
+      .then((restored) => {
+        if (active && restored) {
+          setSession(restored.session);
+          setDriver((prev) => ({
+            ...prev,
+            ...restored.profilePatch,
+          }));
+        }
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!session?.userId) {
@@ -140,7 +163,14 @@ const useAppStore = () => {
   }, [orders, handledOrderIds, driver.affiliatedBusinesses]);
 
   useEffect(() => {
+    if (!session) {
+      setOrders(supabaseEnabled ? [] : MOCK_ORDERS);
+      setLoading(false);
+      return;
+    }
+
     let active = true;
+    setLoading(supabaseEnabled);
     const syncPedidos = (isInitial = false) => {
       fetchPedidosFromSupabase()
         .then((liveOrders) => {
@@ -167,7 +197,7 @@ const useAppStore = () => {
       active = false;
       if (interval) clearInterval(interval);
     };
-  }, [supabaseEnabled]);
+  }, [supabaseEnabled, session?.userId]);
 
   const refreshOrders = async () => {
     setLoading(true);
@@ -281,13 +311,14 @@ const useAppStore = () => {
   };
 
   const logout = () => {
-    if (session?.accessToken) {
-      logoutFromSupabase(session.accessToken);
-    }
+    logoutFromSupabase(session?.accessToken);
     setSession(null);
+    setDriver(MOCK_DRIVER);
+    setOrders(supabaseEnabled ? [] : MOCK_ORDERS);
   };
 
   return {
+    authChecking,
     session,
     driver,
     orders,
@@ -1448,6 +1479,10 @@ const Login = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  if (store.authChecking) {
+    return <AuthLoadingSplash />;
+  }
+
   if (store.session) {
     return <Navigate to="/" replace />;
   }
@@ -1588,6 +1623,10 @@ const Register = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
   const [vehicleType, setVehicleType] = useState('');
   const [licensePlate, setLicensePlate] = useState('');
   const [documentFile, setDocumentFile] = useState<File | null>(null);
+
+  if (store.authChecking) {
+    return <AuthLoadingSplash />;
+  }
 
   if (store.session) {
     return <Navigate to="/" replace />;
@@ -1921,6 +1960,16 @@ const Register = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
 };
 
 // --- Layout Shell & Auth Guard ---
+const AuthLoadingSplash = () => (
+  <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-background text-textMain">
+    <div className="w-14 h-14 bg-primary/15 border border-primary/30 rounded-2xl mb-4 flex items-center justify-center">
+      <Bike size={28} className="text-primary animate-pulse" />
+    </div>
+    <p className="text-base font-semibold text-textMain">Merqba Delivery</p>
+    <p className="text-xs text-textMuted mt-1">Verificando sesión...</p>
+  </div>
+);
+
 const Layout = ({
   children,
   store,
@@ -1932,6 +1981,10 @@ const Layout = ({
   const navigate = useNavigate();
   const currentPath = location.pathname === '/' ? 'dashboard' : location.pathname.substring(1);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  if (store.authChecking) {
+    return <AuthLoadingSplash />;
+  }
 
   if (!store.session) {
     return <Navigate to="/login" replace />;
@@ -2094,6 +2147,10 @@ export default function App() {
               <Profile store={store} />
             </Layout>
           }
+        />
+        <Route
+          path="*"
+          element={<Navigate to={store.session ? '/' : '/login'} replace />}
         />
       </Routes>
     </Router>

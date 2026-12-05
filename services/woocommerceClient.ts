@@ -25,8 +25,10 @@ export async function updateWooCommerceOrderStatus(
       `/api/woocommerce/orders/${encodeURIComponent(orderId)}/status`,
       {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify({ status }),
