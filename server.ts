@@ -630,6 +630,7 @@ async function requireAuthenticatedDriver(
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   const port = Number(process.env.PORT || 3000);
 
   app.use(express.json({ limit: '100kb' }));
@@ -1188,7 +1189,7 @@ async function startServer() {
   const distIndex = path.join(distDir, 'index.html');
   const isProd =
     process.env.NODE_ENV === 'production' ||
-    (process.env.npm_lifecycle_event === 'start' && fs.existsSync(distIndex));
+    (process.env.npm_lifecycle_event !== 'dev' && fs.existsSync(distIndex));
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
