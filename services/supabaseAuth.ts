@@ -62,10 +62,10 @@ export async function loginWithSupabase(params: {
 
 export async function registerWithSupabase(params: {
   username: string;
-  fullName: string;
-  email: string;
   phone: string;
   password: string;
+  fullName?: string;
+  email?: string;
   vehicleType?: string;
   licensePlate?: string;
 }): Promise<{
@@ -91,7 +91,7 @@ export async function registerWithSupabase(params: {
   };
 
   if (!response.ok) {
-    throw new Error(data.error || 'No se pudo completar el registro en Supabase.');
+    throw new Error(data.error || 'No se pudo completar el registro.');
   }
 
   return {

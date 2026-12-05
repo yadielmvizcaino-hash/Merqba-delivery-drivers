@@ -37,7 +37,7 @@ export async function updateWooCommerceOrderStatus(
 
     const data = (await response.json()) as WooSyncResult;
     return {
-      configured: Boolean(data.configured),
+      configured: data.configured !== undefined ? Boolean(data.configured) : response.status !== 503,
       synced: Boolean(data.synced && response.ok),
       wooStatus: data.wooStatus,
       error: data.error,

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { HashRouter as Router, Routes, Route, useLocation, useNavigate, Navigate } from 'react-router-dom';
 import { BottomNav } from './components/BottomNav';
 import { Sidebar } from './components/Sidebar';
@@ -62,6 +62,16 @@ const useAppStore = () => {
   const [loading, setLoading] = useState(supabaseEnabled);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
   const [handledOrderIds, setHandledOrderIds] = useState<string[]>([]);
+  const ordersRef = useRef<Order[]>(orders);
+  const transactionsRef = useRef<Transaction[]>(transactions);
+
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
+
+  useEffect(() => {
+    transactionsRef.current = transactions;
+  }, [transactions]);
 
   useEffect(() => {
     let active = true;
@@ -163,9 +173,53 @@ const useAppStore = () => {
     });
   }, [orders, handledOrderIds, driver.affiliatedBusinesses]);
 
+  const revertCancelledEarnings = (cancelledOrders: Order[]) => {
+    if (cancelledOrders.length === 0) return;
+    const cancelledNumbers = new Set(cancelledOrders.map((o) => o.orderNumber));
+    const currentTxs = transactionsRef.current;
+    const removedTxs = currentTxs.filter(
+      (t) => t.type === 'earning' && t.orderId && cancelledNumbers.has(t.orderId)
+    );
+
+    if (removedTxs.length > 0) {
+      const removedAmount = removedTxs.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+      setTransactions((curr) =>
+        curr.filter((t) => !(t.type === 'earning' && t.orderId && cancelledNumbers.has(t.orderId)))
+      );
+      setDriver((d) => ({
+        ...d,
+        balance: Math.max(0, d.balance - removedAmount),
+        totalEarned: Math.max(0, d.totalEarned - removedAmount),
+        totalDeliveries: Math.max(0, d.totalDeliveries - removedTxs.length),
+      }));
+    }
+  };
+
+  const applySyncedOrders = (liveOrders: Order[]) => {
+    const prevById = new Map<string, Order>(ordersRef.current.map((o) => [o.id, o]));
+    const newlyCancelled = liveOrders.filter((o) => {
+      if (o.status !== OrderStatus.CANCELLED) return false;
+      const prev = prevById.get(o.id);
+      return prev && prev.status !== OrderStatus.CANCELLED;
+    });
+
+    const allCancelled = liveOrders.filter((o) => o.status === OrderStatus.CANCELLED);
+    revertCancelledEarnings(allCancelled);
+
+    if (newlyCancelled.length > 0) {
+      const list = newlyCancelled.map((o) => o.orderNumber).join(', ');
+      showToast(`Pedido ${list} cancelado por el cliente (no cuenta como ganancia).`, 'error');
+    }
+
+    ordersRef.current = liveOrders;
+    setOrders(liveOrders);
+  };
+
   useEffect(() => {
     if (!session) {
-      setOrders(supabaseEnabled ? [] : MOCK_ORDERS);
+      const resetOrders = supabaseEnabled ? [] : MOCK_ORDERS;
+      ordersRef.current = resetOrders;
+      setOrders(resetOrders);
       setLoading(false);
       return;
     }
@@ -176,7 +230,7 @@ const useAppStore = () => {
       fetchPedidosFromSupabase()
         .then((liveOrders) => {
           if (active && liveOrders !== null) {
-            setOrders(liveOrders);
+            applySyncedOrders(liveOrders);
           }
         })
         .catch(() => {
@@ -205,7 +259,7 @@ const useAppStore = () => {
     try {
       const liveOrders = await fetchPedidosFromSupabase();
       if (liveOrders !== null) {
-        setOrders(liveOrders);
+        applySyncedOrders(liveOrders);
       }
       showToast('Lista de pedidos actualizada.', 'info');
     } catch {
@@ -229,14 +283,13 @@ const useAppStore = () => {
 
   const acceptOrder = (orderId: string) => {
     const target = orders.find((o) => o.id === orderId);
+    if (!target || target.status === OrderStatus.CANCELLED) return;
     markOrderHandled(orderId);
     setOrders((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, status: OrderStatus.ACCEPTED } : o))
     );
     syncOrderBackend(orderId, OrderStatus.ACCEPTED);
-    if (target) {
-      showToast(`Pedido ${target.orderNumber} aceptado.`);
-    }
+    showToast(`Pedido ${target.orderNumber} aceptado.`);
   };
 
   const cancelOrder = (orderId: string) => {
@@ -252,12 +305,24 @@ const useAppStore = () => {
   };
 
   const updateOrderStatus = (orderId: string, newStatus: OrderStatus) => {
+    const target = ordersRef.current.find((o) => o.id === orderId);
+    if (!target) return;
+    if (target.status === OrderStatus.CANCELLED && newStatus !== OrderStatus.CANCELLED) {
+      showToast(`El pedido ${target.orderNumber} fue cancelado por el cliente.`, 'error');
+      return;
+    }
+
     markOrderHandled(orderId);
     syncOrderBackend(orderId, newStatus);
+
+    if (newStatus === OrderStatus.CANCELLED) {
+      revertCancelledEarnings([target]);
+    }
+
     setOrders((prev) =>
       prev.map((o) => {
         if (o.id === orderId) {
-          if (newStatus === OrderStatus.COMPLETED && o.status !== OrderStatus.COMPLETED) {
+          if (newStatus === OrderStatus.COMPLETED && o.status !== OrderStatus.COMPLETED && o.status !== OrderStatus.CANCELLED) {
             const newTx: Transaction = {
               id: `t-${Date.now()}`,
               type: 'earning',
@@ -278,11 +343,55 @@ const useAppStore = () => {
             showToast(`Pedido ${o.orderNumber} entregado y movido al historial.`);
           } else if (newStatus === OrderStatus.IN_TRANSIT) {
             showToast(`Pedido ${o.orderNumber} en camino.`);
+          } else if (newStatus === OrderStatus.CANCELLED) {
+            showToast(`Pedido ${o.orderNumber} cancelado (sin ganancia).`, 'info');
           }
           return { ...o, status: newStatus };
         }
         return o;
       })
+    );
+  };
+
+  const startTripForAcceptedOrders = () => {
+    const accepted = ordersRef.current.filter((o) => o.status === OrderStatus.ACCEPTED);
+    if (accepted.length === 0) return;
+
+    const acceptedIds = new Set(accepted.map((o) => o.id));
+    accepted.forEach((o) => {
+      markOrderHandled(o.id);
+      syncOrderBackend(o.id, OrderStatus.IN_TRANSIT);
+    });
+
+    setOrders((prev) =>
+      prev.map((o) => (acceptedIds.has(o.id) ? { ...o, status: OrderStatus.IN_TRANSIT } : o))
+    );
+
+    showToast(
+      accepted.length === 1
+        ? `Viaje iniciado: pedido ${accepted[0].orderNumber} en camino.`
+        : `Viaje iniciado: ${accepted.length} pedidos marcados en camino.`
+    );
+  };
+
+  const completeTripForInTransitOrders = () => {
+    const inTransit = ordersRef.current.filter((o) => o.status === OrderStatus.IN_TRANSIT);
+    if (inTransit.length === 0) return;
+
+    const inTransitIds = new Set(inTransit.map((o) => o.id));
+    inTransit.forEach((o) => {
+      markOrderHandled(o.id);
+      syncOrderBackend(o.id, OrderStatus.DELIVERED);
+    });
+
+    setOrders((prev) =>
+      prev.map((o) => (inTransitIds.has(o.id) ? { ...o, status: OrderStatus.DELIVERED } : o))
+    );
+
+    showToast(
+      inTransit.length === 1
+        ? `Pedido ${inTransit[0].orderNumber} entregado y movido al historial.`
+        : `${inTransit.length} pedidos entregados y movidos al historial.`
     );
   };
 
@@ -335,6 +444,8 @@ const useAppStore = () => {
     acceptOrder,
     cancelOrder,
     updateOrderStatus,
+    startTripForAcceptedOrders,
+    completeTripForInTransitOrders,
     requestWithdrawal,
     handleAuthSuccess,
     logout,
@@ -461,41 +572,27 @@ const TakenOrdersTotalCard = ({
   activeOrders: Order[];
   onClick?: () => void;
 }) => {
-  const takenCount = activeOrders.length;
-  const totalOrdersAmount = activeOrders.reduce((sum, o) => sum + (Number(o.orderTotal) || 0), 0);
-  const totalEarnings = activeOrders.reduce((sum, o) => sum + (Number(o.earnings) || 0), 0);
+  const totalEarnings = activeOrders
+    .filter((o) => o.status !== OrderStatus.CANCELLED)
+    .reduce((sum, o) => sum + (Number(o.earnings) || 0), 0);
   const currency = activeOrders[0]?.currency || 'USD';
 
   const content = (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 w-full">
+    <div className="flex items-center justify-between gap-4 w-full">
       <div className="flex items-center gap-3.5 min-w-0">
-        <div className="w-12 h-12 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0">
+        <div className="w-12 h-12 rounded-xl bg-success/15 border border-success/30 flex items-center justify-center text-success shrink-0">
           <Wallet size={22} />
         </div>
         <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-medium text-textMuted">Total en pedidos tomados</span>
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-surfaceElevated border border-surfaceHighlight text-textMain tabular-nums">
-              {takenCount} {takenCount === 1 ? 'pedido' : 'pedidos'}
-            </span>
-          </div>
-          <p className="text-2xl sm:text-3xl font-bold tabular-nums text-textMain mt-0.5">
-            ${totalOrdersAmount.toFixed(2)}{' '}
-            <span className="text-xs font-medium text-textMuted">{currency}</span>
-          </p>
-        </div>
-      </div>
-
-      <div className="flex items-center justify-between sm:justify-end gap-4 pt-3 sm:pt-0 border-t sm:border-t-0 border-surfaceHighlight/80">
-        <div className="sm:text-right">
-          <p className="text-xs text-textMuted">Ganancia en envíos</p>
-          <p className="text-lg font-bold tabular-nums text-success">
+          <span className="text-xs font-medium text-textMuted">Ganancias de envío</span>
+          <p className="text-2xl sm:text-3xl font-bold tabular-nums text-success mt-0.5">
             +${totalEarnings.toFixed(2)}{' '}
             <span className="text-xs font-medium text-textMuted">{currency}</span>
           </p>
         </div>
-        {onClick && <ChevronRight size={18} className="text-textMuted shrink-0" />}
       </div>
+
+      {onClick && <ChevronRight size={18} className="text-textMuted shrink-0" />}
     </div>
   );
 
@@ -791,29 +888,49 @@ const MyOrders = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
 
       <TakenOrdersTotalCard activeOrders={store.activeOrders} />
 
-      {store.activeOrders.length > 0 && (
-        <div className="mb-6 bg-surface border border-surfaceHighlight rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0">
-              <Truck size={20} />
+      {store.activeOrders.length > 0 && (() => {
+        const acceptedOrders = store.activeOrders.filter((o) => o.status === OrderStatus.ACCEPTED);
+        const inTransitOrders = store.activeOrders.filter((o) => o.status === OrderStatus.IN_TRANSIT);
+        const hasAccepted = acceptedOrders.length > 0;
+
+        return (
+          <div className="mb-6 bg-surface border border-surfaceHighlight rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0">
+                <Truck size={20} />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-textMain">
+                  {hasAccepted
+                    ? `${acceptedOrders.length} ${acceptedOrders.length === 1 ? 'pedido tomado listo' : 'pedidos tomados listos'} para salir`
+                    : `${inTransitOrders.length} ${inTransitOrders.length === 1 ? 'pedido en camino' : 'pedidos en camino'}`}
+                </p>
+                <p className="text-xs text-textMuted">
+                  {hasAccepted
+                    ? 'Cambia el estado de todos tus pedidos tomados a En camino'
+                    : 'Pulsa para marcar todas tus entregas activas como entregadas'}
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-sm font-bold text-textMain">Tienes {store.activeOrders.length} {store.activeOrders.length === 1 ? 'pedido activo' : 'pedidos activos'}</p>
-              <p className="text-xs text-textMuted">Pulsa para avanzar al siguiente estado de la entrega</p>
-            </div>
+            <button
+              type="button"
+              onClick={() =>
+                hasAccepted ? store.startTripForAcceptedOrders() : store.completeTripForInTransitOrders()
+              }
+              className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 bg-primary hover:bg-primaryHover text-white font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-primary/20"
+            >
+              <Truck size={18} />
+              <span>
+                {hasAccepted
+                  ? 'Comenzar viaje'
+                  : inTransitOrders.length === 1
+                    ? 'Finalizar entrega'
+                    : 'Finalizar todas las entregas'}
+              </span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => handleNextStatus(store.activeOrders[0])}
-            className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 bg-primary hover:bg-primaryHover text-white font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-primary/20"
-          >
-            <Truck size={18} />
-            <span>
-              {store.activeOrders[0].status === OrderStatus.ACCEPTED ? 'Comenzar viaje (En camino)' : 'Finalizar entrega'}
-            </span>
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       {store.activeOrders.length === 0 ? (
         <div className="text-center py-16 px-4 bg-surface/60 rounded-2xl border border-dashed border-surfaceHighlight">
@@ -1516,7 +1633,7 @@ const Login = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
     e.preventDefault();
     setErrorMsg(null);
     if (!identifier.trim() || !password) {
-      setErrorMsg('Ingresa tu nombre de usuario (o correo) y contraseña.');
+      setErrorMsg('Ingresa tu nombre de usuario y contraseña.');
       return;
     }
 
@@ -1526,7 +1643,7 @@ const Login = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
       store.handleAuthSuccess(result.session, result.profilePatch);
       navigate('/', { replace: true });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error al iniciar sesión en Supabase.');
+      setErrorMsg(err instanceof Error ? err.message : 'Error al iniciar sesión.');
     } finally {
       setSubmitting(false);
     }
@@ -1560,7 +1677,7 @@ const Login = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
         <form onSubmit={handleLogin} className="space-y-5">
           <div className="space-y-1.5">
             <label className="text-sm font-medium text-textMain block">
-              Nombre de usuario o correo
+              Nombre de usuario
             </label>
             <div className="relative">
               <User className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
@@ -1571,7 +1688,7 @@ const Login = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 className="w-full min-h-[46px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-4 py-3 text-sm text-textMain placeholder:text-textMuted/60 focus:outline-none focus:border-primary transition-colors"
-                placeholder="usuario o correo@ejemplo.com"
+                placeholder="Ej. juan_delivery"
               />
             </div>
           </div>
@@ -1616,7 +1733,7 @@ const Login = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
             onClick={() => navigate('/register')}
             className="text-primary font-semibold hover:underline"
           >
-            Regístrate en Supabase
+            Crear cuenta
           </button>
         </p>
       </div>
@@ -1631,23 +1748,15 @@ const Login = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
 // 7. Register
 const Register = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
   const navigate = useNavigate();
-  const [step, setStep] = useState(1);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [submittedConfirmation, setSubmittedConfirmation] = useState(false);
 
   const [username, setUsername] = useState('');
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-
-  const [vehicleType, setVehicleType] = useState('');
-  const [licensePlate, setLicensePlate] = useState('');
-  const [documentFile, setDocumentFile] = useState<File | null>(null);
 
   if (store.authChecking) {
     return <AuthLoadingSplash />;
@@ -1657,46 +1766,50 @@ const Register = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
     return <Navigate to="/" replace />;
   }
 
-  const handleNext = async (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    if (step === 1) {
-      if (username.trim().length < 3) {
-        setErrorMsg('El nombre de usuario debe tener al menos 3 caracteres.');
-        return;
-      }
-      if (password.length < 6) {
-        setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
-        return;
-      }
-      if (password !== confirmPassword) {
-        setErrorMsg('Las contraseñas no coinciden.');
-        return;
-      }
-      setStep(2);
+
+    const cleanUsername = username.trim();
+    if (cleanUsername.includes('@')) {
+      setErrorMsg('Usa un nombre de usuario, no un correo electrónico.');
+      return;
+    }
+    if (cleanUsername.length < 3) {
+      setErrorMsg('El nombre de usuario debe tener al menos 3 caracteres.');
+      return;
+    }
+    if (!phone.trim()) {
+      setErrorMsg('Ingresa tu número de teléfono.');
+      return;
+    }
+    if (password.length < 6) {
+      setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg('Las contraseñas no coinciden.');
       return;
     }
 
     setSubmitting(true);
     try {
       const result = await registerWithSupabase({
-        username,
-        fullName: name,
-        email,
-        phone,
+        username: cleanUsername,
+        phone: phone.trim(),
         password,
-        vehicleType,
-        licensePlate,
       });
 
       if (result.session) {
         store.handleAuthSuccess(result.session, result.profilePatch);
         navigate('/', { replace: true });
       } else {
-        setSubmittedConfirmation(true);
+        setErrorMsg(
+          'Usuario creado, pero tu proyecto de autenticación requiere desactivar "Confirm email" para iniciar sesión solo con nombre de usuario.'
+        );
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'No se pudo registrar en Supabase.');
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo completar el registro.');
     } finally {
       setSubmitting(false);
     }
@@ -1704,32 +1817,8 @@ const Register = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
 
   const handleBack = () => {
     setErrorMsg(null);
-    if (step === 2) setStep(1);
-    else navigate('/login');
+    navigate('/login');
   };
-
-  if (submittedConfirmation) {
-    return (
-      <div className="min-h-screen bg-background text-textMain flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-surface border border-surfaceHighlight rounded-2xl p-8 text-center">
-          <div className="w-14 h-14 rounded-2xl bg-success/15 border border-success/30 text-success flex items-center justify-center mx-auto mb-5">
-            <CheckCircle2 size={28} />
-          </div>
-          <h1 className="text-2xl font-bold text-textMain mb-2">Cuenta registrada</h1>
-          <p className="text-sm text-textMuted leading-relaxed mb-6">
-            Tu usuario <span className="font-mono text-textMain">@{username.trim()}</span> quedó registrado en Supabase. Revisa tu correo (<span className="text-textMain">{email}</span>) para confirmar la cuenta e iniciar sesión.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate('/login')}
-            className="w-full min-h-[46px] bg-primary hover:bg-primaryHover text-white font-semibold rounded-xl text-sm transition-colors"
-          >
-            Ir al inicio de sesión
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-background text-textMain flex flex-col">
@@ -1748,29 +1837,9 @@ const Register = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
       <div className="flex-1 p-6 flex items-center justify-center">
         <div className="w-full max-w-md bg-surface border border-surfaceHighlight rounded-2xl p-6 sm:p-8">
           <div className="mb-7">
-            <div className="flex justify-between items-end mb-2.5">
-              <div>
-                <p className="text-primary text-xs font-semibold mb-1">
-                  {step === 1 ? 'Paso 1 de 2' : 'Paso 2 de 2'}
-                </p>
-                <h2 className="text-2xl font-bold text-textMain">
-                  {step === 1 ? 'Cuenta y datos personales' : 'Información del vehículo'}
-                </h2>
-              </div>
-              <span className="text-textMuted text-xs font-mono tabular-nums font-semibold">
-                {step === 1 ? '50%' : '100%'}
-              </span>
-            </div>
-            <div className="w-full bg-surfaceElevated rounded-full h-1.5 overflow-hidden">
-              <div
-                className="bg-primary h-full transition-all duration-300"
-                style={{ width: step === 1 ? '50%' : '100%' }}
-              />
-            </div>
-            <p className="mt-3 text-textMuted text-sm leading-relaxed">
-              {step === 1
-                ? 'Crea tu nombre de usuario y contraseña para registrarte en Supabase.'
-                : 'Indícanos tu medio de transporte y sube tu documento de identidad.'}
+            <h2 className="text-2xl font-bold text-textMain mb-1">Crea tu cuenta</h2>
+            <p className="text-textMuted text-sm leading-relaxed">
+              Ingresa tu nombre de usuario, teléfono y contraseña para comenzar.
             </p>
           </div>
 
@@ -1781,185 +1850,87 @@ const Register = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
             </div>
           )}
 
-          <form onSubmit={handleNext} className="space-y-4">
-            {step === 1 ? (
-              <>
-                <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-textMain block">Nombre de usuario</label>
-                  <div className="relative">
-                    <AtSign className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                    <input
-                      type="text"
-                      required
-                      autoComplete="username"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ''))}
-                      className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-4 py-2.5 text-sm font-mono text-textMain focus:outline-none focus:border-primary transition-colors"
-                      placeholder="juan_delivery"
-                    />
-                  </div>
-                </div>
+          <form onSubmit={handleRegister} className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-textMain block">Nombre de usuario</label>
+              <div className="relative">
+                <User className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+                <input
+                  type="text"
+                  required
+                  autoComplete="username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value.replace(/[\s@]+/g, ''))}
+                  className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-4 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
+                  placeholder="juan_delivery"
+                />
+              </div>
+            </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-textMain block">Nombre completo</label>
-                  <div className="relative">
-                    <User className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                    <input
-                      type="text"
-                      required
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-4 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
-                      placeholder="Ej. Juan Pérez"
-                    />
-                  </div>
-                </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-textMain block">Número de teléfono</label>
+              <div className="relative">
+                <Smartphone className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+                <input
+                  type="tel"
+                  required
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-4 py-2.5 text-sm font-mono tabular-nums text-textMain focus:outline-none focus:border-primary transition-colors"
+                  placeholder="+53 5000 0000"
+                />
+              </div>
+            </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-textMain block">Correo electrónico</label>
-                  <div className="relative">
-                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                    <input
-                      type="email"
-                      required
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-4 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
-                      placeholder="juan@ejemplo.com"
-                    />
-                  </div>
-                </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-textMain block">Contraseña</label>
+              <div className="relative">
+                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-11 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
+                  placeholder="••••••••"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  aria-label="Mostrar contraseña"
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-textMuted hover:text-textMain"
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-textMain block">Número de teléfono</label>
-                  <div className="relative">
-                    <Smartphone className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                    <input
-                      type="tel"
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-4 py-2.5 text-sm font-mono tabular-nums text-textMain focus:outline-none focus:border-primary transition-colors"
-                      placeholder="+53 5000 0000"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-textMain block">Contraseña</label>
-                  <div className="relative">
-                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      autoComplete="new-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-11 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
-                      placeholder="••••••••"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      aria-label="Mostrar contraseña"
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-textMuted hover:text-textMain"
-                    >
-                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-textMain block">Confirmar contraseña</label>
-                  <div className="relative">
-                    <RotateCcw className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
-                    <input
-                      type={showConfirmPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      autoComplete="new-password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-11 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
-                      placeholder="••••••••"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      aria-label="Mostrar confirmación de contraseña"
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-textMuted hover:text-textMain"
-                    >
-                      {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                    </button>
-                  </div>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-textMuted block">Tipo de vehículo</label>
-                  <select
-                    required
-                    value={vehicleType}
-                    onChange={(e) => setVehicleType(e.target.value)}
-                    className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl px-3.5 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
-                  >
-                    <option value="" disabled>
-                      Selecciona tu vehículo
-                    </option>
-                    <option value="bike">Bicicleta / Scooter eléctrico</option>
-                    <option value="motorcycle">Motocicleta</option>
-                    <option value="car">Automóvil</option>
-                    <option value="truck">Camioneta / Furgoneta</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-textMuted block">Número de matrícula</label>
-                  <input
-                    type="text"
-                    required
-                    value={licensePlate}
-                    onChange={(e) => setLicensePlate(e.target.value)}
-                    className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl px-3.5 py-2.5 text-sm font-mono text-textMain focus:outline-none focus:border-primary transition-colors"
-                    placeholder="P-123456"
-                  />
-                </div>
-
-                <div className="space-y-3 pt-2">
-                  <div className="flex items-center gap-2 text-primary">
-                    <CheckCircle2 size={18} />
-                    <h3 className="text-sm font-semibold">Verificación de documento</h3>
-                  </div>
-                  <p className="text-textMuted text-xs">
-                    Sube una foto legible de tu licencia de conducción o carné de identidad.
-                  </p>
-
-                  <div className="relative group">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => setDocumentFile(e.target.files?.[0] || null)}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                    />
-                    <div className="border-2 border-dashed border-primary/40 rounded-2xl p-8 flex flex-col items-center justify-center bg-primary/5 group-hover:bg-primary/10 transition-colors">
-                      <div className="w-12 h-12 bg-surfaceElevated border border-surfaceHighlight rounded-xl flex items-center justify-center mb-3 text-primary">
-                        <Camera size={24} />
-                      </div>
-                      <p className="text-textMain text-sm font-semibold mb-1">Haz clic para subir foto</p>
-                      <p className="text-textMuted text-xs">JPG o PNG hasta 5 MB</p>
-                      {documentFile && (
-                        <p className="mt-3 text-success text-xs font-medium flex items-center gap-1.5">
-                          <CheckCircle2 size={14} /> {documentFile.name}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-textMain block">Confirmar contraseña</label>
+              <div className="relative">
+                <RotateCcw className="absolute left-3.5 top-1/2 -translate-y-1/2 text-textMuted" size={18} />
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full min-h-[44px] bg-surfaceElevated border border-surfaceHighlight rounded-xl pl-11 pr-11 py-2.5 text-sm text-textMain focus:outline-none focus:border-primary transition-colors"
+                  placeholder="••••••••"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                  aria-label="Mostrar confirmación de contraseña"
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-textMuted hover:text-textMain"
+                >
+                  {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </div>
 
             <div className="pt-3">
               <button
@@ -1967,13 +1938,7 @@ const Register = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                 disabled={submitting}
                 className="w-full min-h-[46px] bg-primary hover:bg-primaryHover disabled:opacity-60 text-white font-semibold rounded-xl transition-colors active:scale-[0.99] flex items-center justify-center gap-2 text-sm"
               >
-                <span>
-                  {step === 1
-                    ? 'Siguiente'
-                    : submitting
-                    ? 'Registrando...'
-                    : 'Finalizar registro'}
-                </span>
+                <span>{submitting ? 'Registrando...' : 'Finalizar registro'}</span>
                 <ChevronRight size={18} />
               </button>
             </div>

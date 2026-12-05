@@ -241,7 +241,7 @@ export async function updatePedidoStatusInSupabase(
     'Content-Type': 'application/json',
     Prefer: 'return=minimal',
   };
-  if (accessToken) {
+  if (accessToken && accessToken.split('.').length === 3) {
     headers.Authorization = `Bearer ${accessToken}`;
   } else if (config.key.startsWith('eyJ')) {
     headers.Authorization = `Bearer ${config.key}`;

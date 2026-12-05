@@ -115,14 +115,17 @@ export const OrderCard: React.FC<OrderCardProps> = ({
   };
 
   const itemCount = order.items.reduce((acc, item) => acc + item.quantity, 0);
-  const isExpress = order.shipmentMethod === 'envío express';
+  const isCancelled = order.status === OrderStatus.CANCELLED;
+  const isExpress = !isCancelled && order.shipmentMethod === 'envío express';
 
   return (
     <article
       className={`rounded-2xl border p-5 transition-colors duration-150 flex flex-col justify-between ${
-        isExpress
-          ? 'bg-gradient-to-br from-[#6b5006] via-[#4a390a] to-[#2e240a] border-yellow-500/60 shadow-[0_0_20px_rgba(234,179,8,0.18)]'
-          : 'bg-surface border-surfaceHighlight hover:border-primary/40'
+        isCancelled
+          ? 'bg-surface/70 border-red-500/35 opacity-90'
+          : isExpress
+            ? 'bg-gradient-to-br from-[#6b5006] via-[#4a390a] to-[#2e240a] border-yellow-500/60 shadow-[0_0_20px_rgba(234,179,8,0.18)]'
+            : 'bg-surface border-surfaceHighlight hover:border-primary/40'
       }`}
     >
       <div>
@@ -130,9 +133,18 @@ export const OrderCard: React.FC<OrderCardProps> = ({
         <div className="flex justify-between items-start gap-3 mb-5">
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
-              <h3 className="text-2xl font-bold font-mono tabular-nums text-textMain">
-                {formatCurrency(order.earnings)}
+              <h3
+                className={`text-2xl font-bold font-mono tabular-nums ${
+                  isCancelled ? 'text-red-400' : 'text-textMain'
+                }`}
+              >
+                {formatCurrency(isCancelled ? 0 : order.earnings)}
               </h3>
+              {isCancelled && (
+                <span className="text-[11px] font-semibold text-red-300 bg-red-500/15 border border-red-500/30 px-2 py-0.5 rounded-md">
+                  Sin ganancia
+                </span>
+              )}
               {isExpress && (
                 <span className="text-[11px] font-bold text-slate-950 bg-yellow-400 px-2 py-0.5 rounded-md uppercase tracking-wide">
                   VIP
