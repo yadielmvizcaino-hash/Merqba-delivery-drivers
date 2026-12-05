@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
-import { Box, ChevronDown, ChevronUp, Navigation, Phone, User, Clock, Scale, MapPin, Truck, CreditCard, Package } from 'lucide-react';
+import { Box, ChevronDown, ChevronUp, Phone, User, Clock, Scale, Truck, CreditCard, Package } from 'lucide-react';
 import { Order, OrderStatus } from '../types';
+import { ProductImageLightbox } from './ProductImageLightbox';
 
-const ItemThumbnail: React.FC<{ src?: string; alt: string }> = ({ src, alt }) => {
+const ItemThumbnail: React.FC<{ src?: string; alt: string; onExpand?: () => void }> = ({
+  src,
+  alt,
+  onExpand,
+}) => {
   const [failed, setFailed] = useState(false);
   if (!src || failed) {
     return (
@@ -12,13 +17,24 @@ const ItemThumbnail: React.FC<{ src?: string; alt: string }> = ({ src, alt }) =>
     );
   }
   return (
-    <img
-      src={src}
-      alt={alt}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="w-8 h-8 rounded-lg object-cover border border-surfaceHighlight shrink-0"
-    />
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onExpand?.();
+      }}
+      title="Ampliar imagen del producto"
+      aria-label={`Ampliar imagen de ${alt}`}
+      className="rounded-lg overflow-hidden border border-surfaceHighlight hover:border-primary/70 hover:ring-2 hover:ring-primary/30 transition-all shrink-0 cursor-zoom-in focus:outline-none"
+    >
+      <img
+        src={src}
+        alt={alt}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="w-9 h-9 object-cover block"
+      />
+    </button>
   );
 };
 
@@ -37,6 +53,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
   isDetailedView = false,
 }) => {
   const [expanded, setExpanded] = useState(isDetailedView);
+  const [expandedImage, setExpandedImage] = useState<{ src: string; alt: string } | null>(null);
 
   const formatCurrency = (amount: number) => {
     const code = order.currency || 'USD';
@@ -204,19 +221,10 @@ export const OrderCard: React.FC<OrderCardProps> = ({
             ) : (
               <span className="inline-flex items-center gap-1.5">
                 <Truck size={13} />
-                <span className="text-textMain font-medium truncate max-w-[120px]">
+                <span className="text-textMain font-medium truncate max-w-[140px]">
                   {order.shippingMethodTitle || 'Envío estándar'}
                 </span>
               </span>
-            )}
-            {order.distance && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1">
-                  <MapPin size={13} />
-                  {order.distance}
-                </span>
-              </>
             )}
           </div>
           <span className="inline-flex items-center gap-1 shrink-0 ml-2">
@@ -259,7 +267,13 @@ export const OrderCard: React.FC<OrderCardProps> = ({
                 {order.items.map((item) => (
                   <div key={item.id} className="flex justify-between items-center text-sm gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {item.image && <ItemThumbnail src={item.image} alt={item.name} />}
+                      {item.image && (
+                        <ItemThumbnail
+                          src={item.image}
+                          alt={item.name}
+                          onExpand={() => item.image && setExpandedImage({ src: item.image, alt: item.name })}
+                        />
+                      )}
                       <span className="text-textMain truncate">
                         {item.quantity}x {item.name}
                       </span>
@@ -288,18 +302,8 @@ export const OrderCard: React.FC<OrderCardProps> = ({
             </div>
 
             {/* Action Buttons */}
-            <div className="flex items-center gap-2.5 pt-1">
-              <a
-                href={`https://www.google.com/maps/dir/?api=1&destination=${order.deliveryCoords.lat},${order.deliveryCoords.lng}`}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Abrir ruta en Google Maps"
-                className="min-h-[44px] px-4 bg-surfaceElevated hover:bg-surfaceHighlight border border-surfaceHighlight text-textMain rounded-xl flex items-center justify-center gap-2 text-sm font-medium transition-colors shrink-0"
-              >
-                <Navigation size={16} />
-                <span>Mapa</span>
-              </a>
-              {actionLabel && (
+            {actionLabel && (
+              <div className="flex items-center gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -310,11 +314,12 @@ export const OrderCard: React.FC<OrderCardProps> = ({
                 >
                   {actionLabel}
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         )}
       </div>
+      <ProductImageLightbox image={expandedImage} onClose={() => setExpandedImage(null)} />
     </article>
   );
 };

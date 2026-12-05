@@ -1,62 +1,18 @@
-import { Coordinates, Order, OrderStatus, PedidoRow } from '../types';
-import supabaseAppletConfig from '../supabase-applet-config.json';
+import { Order, OrderStatus, PedidoRow } from '../types';
+import { getSupabaseConfig, getSupabaseHeaders } from './supabaseClientConfig';
 
-// Approximate municipal centroids in Havana & Cuba for routing when coordinates are not stored in `Pedidos`
-const MUNICIPALITY_COORDS: Record<string, Coordinates> = {
-  'Plaza de la Revolución': { lat: 23.1368, lng: -82.3816 },
-  'Vedado': { lat: 23.1368, lng: -82.3816 },
-  'Playa': { lat: 23.1189, lng: -82.4223 },
-  'Miramar': { lat: 23.1189, lng: -82.4223 },
-  'La Habana Vieja': { lat: 23.1386, lng: -82.3552 },
-  'Habana Vieja': { lat: 23.1386, lng: -82.3552 },
-  'Centro Habana': { lat: 23.1404, lng: -82.3734 },
-  'Marianao': { lat: 23.0855, lng: -82.4285 },
-  'Cerro': { lat: 23.1136, lng: -82.3666 },
-  'Diez de Octubre': { lat: 23.0972, lng: -82.3594 },
-  'Boyeros': { lat: 23.0072, lng: -82.4017 },
-  'La Lisa': { lat: 23.0258, lng: -82.4631 },
-  'Guanabacoa': { lat: 23.1236, lng: -82.3008 },
-  'La Habana del Este': { lat: 23.1569, lng: -82.2972 },
-  'Regla': { lat: 23.1256, lng: -82.3319 },
-  'Cotorro': { lat: 23.0267, lng: -82.2475 },
-  'Arroyo Naranjo': { lat: 23.0389, lng: -82.3328 },
-  'San Miguel del Padrón': { lat: 23.0964, lng: -82.3267 },
-  // Villa Clara municipalities
-  'Santa Clara': { lat: 22.4069, lng: -79.9647 },
-  'Sagua la Grande': { lat: 22.8089, lng: -80.0708 },
-  'Caibarién': { lat: 22.5158, lng: -79.4722 },
-  'Caibarien': { lat: 22.5158, lng: -79.4722 },
-  'Encrucijada': { lat: 22.6172, lng: -79.8661 },
-  'Placetas': { lat: 22.3158, lng: -79.6544 },
-  'Remedios': { lat: 22.4922, lng: -79.5456 },
-  'Camajuaní': { lat: 22.4681, lng: -79.7236 },
-  'Manicaragua': { lat: 22.1503, lng: -79.9761 },
-  'Ranchuelo': { lat: 22.3361, lng: -80.1128 },
-  'Santo Domingo': { lat: 22.5836, lng: -80.2383 },
-};
-
-const DEFAULT_COORDS: Coordinates = { lat: 22.4069, lng: -79.9647 };
-
-const SHOP_DIRECTORY: Record<string, { address: string; municipality: string; coords: Coordinates }> = {
+const SHOP_DIRECTORY: Record<string, { address: string }> = {
   'Almacén Central': {
     address: 'Almacén Central, Calle 23 #456, Vedado, La Habana',
-    municipality: 'Plaza de la Revolución',
-    coords: { lat: 23.1368, lng: -82.3816 },
   },
   'Tienda Electro': {
     address: 'Tienda Electro, Obispo #302, La Habana Vieja',
-    municipality: 'La Habana Vieja',
-    coords: { lat: 23.1386, lng: -82.3552 },
   },
   'Mercado 3ra y 70': {
     address: 'Mercado 3ra y 70, Miramar, Playa',
-    municipality: 'Playa',
-    coords: { lat: 23.1044, lng: -82.4385 },
   },
   'Restaurante El Vedado': {
     address: 'Calle 17 #214 e/ J y K, Vedado, La Habana',
-    municipality: 'Plaza de la Revolución',
-    coords: { lat: 23.1389, lng: -82.3852 },
   },
 };
 
@@ -158,24 +114,13 @@ function buildDeliveryAddress(row: PedidoRow): string {
 }
 
 export function mapPedidoRowToOrder(row: PedidoRow): Order {
-  const shopName = row.line_item_shop_name || row.shipping_company || row.billing_company || 'Comercio Merqba';
+  const shopName =
+    row.line_item_shop_name || row.shipping_company || row.billing_company || 'Comercio Merqba';
   const shopInfo = SHOP_DIRECTORY[shopName];
-
-  const deliveryMunicipality = row.shipping_city || row.billing_city || undefined;
-  const pickupMunicipality = shopInfo?.municipality || row.billing_city || 'Santa Clara';
 
   const pickupAddress =
     shopInfo?.address ||
     [shopName, row.billing_city, row.billing_state].filter((p) => Boolean(p && p.trim())).join(', ');
-
-  const pickupCoords =
-    shopInfo?.coords ||
-    (pickupMunicipality && MUNICIPALITY_COORDS[pickupMunicipality]) ||
-    DEFAULT_COORDS;
-
-  const deliveryCoords =
-    (deliveryMunicipality && MUNICIPALITY_COORDS[deliveryMunicipality]) ||
-    DEFAULT_COORDS;
 
   const shippingName = formatPersonName(row.shipping_first_name, row.shipping_last_name);
   const billingName = formatPersonName(row.billing_first_name, row.billing_last_name);
@@ -201,9 +146,10 @@ export function mapPedidoRowToOrder(row: PedidoRow): Order {
       : 5.0;
 
   const parsedDate = row.date_created ? new Date(row.date_created.replace(' ', 'T')) : null;
-  const createdAt = parsedDate && !isNaN(parsedDate.getTime())
-    ? parsedDate.toISOString()
-    : new Date().toISOString();
+  const createdAt =
+    parsedDate && !isNaN(parsedDate.getTime())
+      ? parsedDate.toISOString()
+      : new Date().toISOString();
 
   return {
     id: String(row.id),
@@ -219,11 +165,8 @@ export function mapPedidoRowToOrder(row: PedidoRow): Order {
     dokanCommissionRate: row.line_item_dokan_commission_rate ?? undefined,
     pickupAddress,
     storeName: shopName,
-    pickupCoords,
     deliveryAddress: buildDeliveryAddress(row),
-    deliveryCoords,
     deliveryNotes: row.customer_note || undefined,
-    distance: `${(1.5 + ((row.id % 5) * 0.8)).toFixed(1)} km`,
     customer: {
       id: String(row.customer_id ?? row.id),
       name: customerName,
@@ -245,9 +188,6 @@ export function mapPedidoRowToOrder(row: PedidoRow): Order {
     createdAt,
     datePaid: row.date_paid,
     dateCompleted: row.date_completed,
-    zone: deliveryMunicipality || row.shipping_state || undefined,
-    pickupMunicipality,
-    deliveryMunicipality,
     shipmentMethod: express ? 'envío express' : 'standard',
     rawPedido: row,
   };
@@ -259,55 +199,10 @@ export function mapPedidosToOrders(rows: PedidoRow[]): Order[] {
     .map(mapPedidoRowToOrder);
 }
 
-function sanitizeEnvValue(raw: string | undefined): string {
-  if (!raw) return '';
-  let val = raw.trim().replace(/^["']|["']$/g, '');
-  const eqMatch = val.match(/^[A-Z0-9_]+=(.+)$/i);
-  if (eqMatch) {
-    val = eqMatch[1].trim().replace(/^["']|["']$/g, '');
-  }
-  return val;
-}
-
-function getSupabaseRestBaseUrl(rawUrl: string): string {
-  return rawUrl
-    .trim()
-    .replace(/\/rest\/v1\/?$/i, '')
-    .replace(/\/+$/, '');
-}
-
-function getSupabaseConfig(): { baseUrl: string; key: string } | null {
-  const rawUrl =
-    sanitizeEnvValue(import.meta.env.VITE_SUPABASE_URL as string | undefined) ||
-    sanitizeEnvValue(supabaseAppletConfig?.supabaseUrl);
-  const rawKey =
-    sanitizeEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ||
-    sanitizeEnvValue(supabaseAppletConfig?.publishableKey);
-
-  if (!rawUrl || !rawKey) return null;
-
-  const baseUrl = getSupabaseRestBaseUrl(rawUrl);
-  if (!/^https?:\/\//i.test(baseUrl)) return null;
-
-  return { baseUrl, key: rawKey };
-}
-
-function getSupabaseHeaders(supabaseKey: string, extraHeaders: Record<string, string> = {}): Record<string, string> {
-  const headers: Record<string, string> = {
-    apikey: supabaseKey,
-    ...extraHeaders,
-  };
-  if (supabaseKey.startsWith('eyJ')) {
-    headers.Authorization = `Bearer ${supabaseKey}`;
-  }
-  return headers;
-}
-
 export function isSupabaseConfigured(): boolean {
   return getSupabaseConfig() !== null;
 }
 
-// Supabase REST API connector for `public."Pedidos"` using VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY
 export async function fetchPedidosFromSupabase(): Promise<Order[] | null> {
   const config = getSupabaseConfig();
   if (!config) return null;
@@ -327,7 +222,11 @@ export async function fetchPedidosFromSupabase(): Promise<Order[] | null> {
   return mapPedidosToOrders(rows);
 }
 
-export async function updatePedidoStatusInSupabase(orderId: string, newStatus: OrderStatus): Promise<boolean> {
+export async function updatePedidoStatusInSupabase(
+  orderId: string,
+  newStatus: OrderStatus,
+  accessToken?: string
+): Promise<boolean> {
   const config = getSupabaseConfig();
   if (!config) return false;
 
@@ -337,14 +236,22 @@ export async function updatePedidoStatusInSupabase(orderId: string, newStatus: O
     ...(newStatus === OrderStatus.COMPLETED ? { date_completed: new Date().toISOString() } : {}),
   };
 
+  const headers: Record<string, string> = {
+    apikey: config.key,
+    'Content-Type': 'application/json',
+    Prefer: 'return=minimal',
+  };
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  } else if (config.key.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${config.key}`;
+  }
+
   const response = await fetch(
     `${config.baseUrl}/rest/v1/Pedidos?id=eq.${encodeURIComponent(orderId)}`,
     {
       method: 'PATCH',
-      headers: getSupabaseHeaders(config.key, {
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
-      }),
+      headers,
       body: JSON.stringify(payload),
     }
   );

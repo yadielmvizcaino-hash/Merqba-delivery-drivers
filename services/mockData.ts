@@ -4,6 +4,7 @@ import driverAvatar from '../src/assets/images/driver_avatar_1796410224615.jpg';
 
 export const MOCK_DRIVER: DriverProfile = {
   id: 'driver-001',
+  username: 'yadiel',
   name: 'Yadiel Moya',
   email: 'yadiel@merqba.com',
   phone: '+53 55555555',
@@ -16,10 +17,7 @@ export const MOCK_DRIVER: DriverProfile = {
   balance: 0.00,
   totalEarned: 1195.00,
   cardNumber: '9200 1234 5678 9010',
-  operatingZones: {
-    pickupMunicipalities: [],
-    deliveryMunicipalities: [],
-  },
+  affiliatedBusinesses: [],
 };
 
 /**

@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
-import { MapPin, MessageSquare, Info, Check, Truck, User, Phone, Trash2, Package, CreditCard } from 'lucide-react';
+import { MessageSquare, Info, Check, Truck, User, Phone, Trash2, Package, CreditCard } from 'lucide-react';
 import { Order, OrderStatus } from '../types';
+import { ProductImageLightbox } from './ProductImageLightbox';
 
-const ItemThumbnail: React.FC<{ src?: string; alt: string }> = ({ src, alt }) => {
+const ItemThumbnail: React.FC<{ src?: string; alt: string; onExpand?: () => void }> = ({
+  src,
+  alt,
+  onExpand,
+}) => {
   const [failed, setFailed] = useState(false);
   if (!src || failed) {
     return (
@@ -12,23 +17,35 @@ const ItemThumbnail: React.FC<{ src?: string; alt: string }> = ({ src, alt }) =>
     );
   }
   return (
-    <img
-      src={src}
-      alt={alt}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="w-8 h-8 rounded-lg object-cover border border-surfaceHighlight shrink-0"
-    />
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onExpand?.();
+      }}
+      title="Ampliar imagen del producto"
+      aria-label={`Ampliar imagen de ${alt}`}
+      className="rounded-lg overflow-hidden border border-surfaceHighlight hover:border-primary/70 hover:ring-2 hover:ring-primary/30 transition-all shrink-0 cursor-zoom-in focus:outline-none"
+    >
+      <img
+        src={src}
+        alt={alt}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="w-9 h-9 object-cover block"
+      />
+    </button>
   );
 };
 
 interface ActiveOrderCardProps {
   order: Order;
-  onAction: (orderId: string, action: 'next_status' | 'chat' | 'map' | 'cancel') => void;
+  onAction: (orderId: string, action: 'next_status' | 'chat' | 'cancel') => void;
 }
 
 export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onAction }) => {
   const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [expandedImage, setExpandedImage] = useState<{ src: string; alt: string } | null>(null);
 
   const formatCurrency = (amount: number) => {
     const code = order.currency || 'USD';
@@ -137,7 +154,6 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
         {/* Cancel / Confirm Inline Bar */}
         <div className="flex items-center justify-between py-4 gap-3">
           <span className="text-xs text-textMuted font-medium truncate">
-            {order.distance ? `${order.distance} · ` : ''}
             {order.shippingMethodTitle || order.weight || 'Envío estándar'}
           </span>
 
@@ -250,7 +266,13 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
             {order.items.map((item) => (
               <div key={item.id} className="flex justify-between items-center text-sm gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  {item.image && <ItemThumbnail src={item.image} alt={item.name} />}
+                  {item.image && (
+                    <ItemThumbnail
+                      src={item.image}
+                      alt={item.name}
+                      onExpand={() => item.image && setExpandedImage({ src: item.image, alt: item.name })}
+                    />
+                  )}
                   <span className="text-textMain truncate">
                     {item.quantity}x {item.name}
                   </span>
@@ -291,25 +313,16 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
           {order.status === OrderStatus.IN_TRANSIT ? 'Finalizar Entrega' : 'Iniciar Recorrido'}
         </button>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={handleWhatsApp}
-            className="min-h-[44px] bg-surfaceElevated hover:bg-surfaceHighlight text-textMain font-medium text-sm rounded-xl flex items-center justify-center gap-2 transition-colors border border-surfaceHighlight"
-          >
-            <MessageSquare size={16} className="text-textMuted" />
-            <span>Chat</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onAction(order.id, 'map')}
-            className="min-h-[44px] bg-surfaceElevated hover:bg-surfaceHighlight text-textMain font-medium text-sm rounded-xl flex items-center justify-center gap-2 transition-colors border border-surfaceHighlight"
-          >
-            <MapPin size={16} className="text-textMuted" />
-            <span>Mapa</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleWhatsApp}
+          className="w-full min-h-[44px] bg-surfaceElevated hover:bg-surfaceHighlight text-textMain font-medium text-sm rounded-xl flex items-center justify-center gap-2 transition-colors border border-surfaceHighlight"
+        >
+          <MessageSquare size={16} className="text-textMuted" />
+          <span>Contactar cliente por WhatsApp</span>
+        </button>
       </div>
+      <ProductImageLightbox image={expandedImage} onClose={() => setExpandedImage(null)} />
     </article>
   );
 };

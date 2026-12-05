@@ -1,7 +1,5 @@
 {
   "name": "Merqba Delivery Drivers",
-  "description": "Aplicación de gestión de entregas para mensajeros en Cuba con integración de mapas y gestión de ganancias.",
-  "requestFramePermissions": [
-    "geolocation"
-  ]
+  "description": "Aplicación de gestión de entregas para mensajeros en Merqba con seguimiento de pedidos y control de ganancias.",
+  "requestFramePermissions": []
 }

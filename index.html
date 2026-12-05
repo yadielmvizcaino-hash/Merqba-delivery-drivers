@@ -4,22 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Merqba Delivery - Drivers</title>
-    <meta name="description" content="Aplicación móvil y web para repartidores de Merqba. Gestión de pedidos, rutas en Google Maps y control de ganancias." />
+    <meta name="description" content="Aplicación móvil y web para repartidores de Merqba. Gestión de pedidos, seguimiento de entregas y control de ganancias." />
     <meta property="og:title" content="Merqba Delivery - Drivers" />
-    <meta property="og:description" content="Aplicación móvil y web para repartidores de Merqba. Gestión de pedidos, rutas en Google Maps y control de ganancias." />
+    <meta property="og:description" content="Aplicación móvil y web para repartidores de Merqba. Gestión de pedidos, seguimiento de entregas y control de ganancias." />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <script>
       tailwind.config = {
         darkMode: 'class',
         theme: {
           extend: {
             fontFamily: {
-              sans: ['Plus Jakarta Sans', 'system-ui', 'sans-serif'],
-              mono: ['JetBrains Mono', 'monospace'],
+              sans: ['Poppins', 'system-ui', 'sans-serif'],
+              mono: ['Poppins', 'system-ui', 'sans-serif'],
             },
             colors: {
               background: '#0B1120',
@@ -41,10 +41,12 @@
       :root {
         color-scheme: dark;
       }
+      html, body, button, input, select, textarea, code, pre {
+        font-family: 'Poppins', system-ui, sans-serif;
+      }
       body {
         background-color: #0B1120;
         color: #F8FAFC;
-        font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
         letter-spacing: 0.01em;
         -webkit-font-smoothing: antialiased;
         -webkit-tap-highlight-color: transparent;

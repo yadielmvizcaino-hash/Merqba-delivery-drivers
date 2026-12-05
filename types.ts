@@ -58,11 +58,6 @@ export interface PedidoRow {
   'Tipo de envío'?: string | null;
 }
 
-export interface Coordinates {
-  lat: number;
-  lng: number;
-}
-
 export interface OrderItem {
   id: string;
   productId?: number | null;
@@ -96,38 +91,35 @@ export interface Order {
   dokanCommissionRate?: number;
   pickupAddress: string;
   storeName?: string;
-  pickupCoords: Coordinates;
   deliveryAddress: string;
-  deliveryCoords: Coordinates;
   deliveryNotes?: string;
   pickupNotes?: string;
-  distance: string;
   customer: Customer;
   items: OrderItem[];
   createdAt: string;
   datePaid?: string | null;
   dateCompleted?: string | null;
   weight?: string;
-  zone?: string;
-  pickupMunicipality?: string;
-  deliveryMunicipality?: string;
   shipmentMethod?: 'standard' | 'envío express';
   rawPedido?: PedidoRow;
 }
 
-export interface BusinessAffiliation {
-  businessName: string;
-  businessEmail: string;
-  businessId: string;
-  status: 'pending' | 'active' | 'none';
+export interface AffiliatedBusiness {
+  id: string;
+  name: string;
+  email?: string;
+  status: 'active' | 'pending';
 }
 
 export interface DriverProfile {
   id: string;
+  username?: string;
   name: string;
   email: string;
   phone: string;
   avatar: string;
+  vehicleType?: string;
+  licensePlate?: string;
   rating: number;
   totalRatings: number;
   totalDeliveries: number;
@@ -136,11 +128,14 @@ export interface DriverProfile {
   balance: number;
   totalEarned: number;
   cardNumber?: string;
-  operatingZones?: {
-    pickupMunicipalities: string[];
-    deliveryMunicipalities: string[];
-  };
-  businessAffiliation?: BusinessAffiliation;
+  affiliatedBusinesses?: AffiliatedBusiness[];
+}
+
+export interface AuthSession {
+  accessToken: string;
+  userId: string;
+  username: string;
+  email: string;
 }
 
 export interface Transaction {
