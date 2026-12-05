@@ -48,6 +48,7 @@ import {
   CreditCard,
   AlertCircle,
   AtSign,
+  Truck,
 } from 'lucide-react';
 
 // --- State Management Hook ---
@@ -789,6 +790,30 @@ const MyOrders = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
       />
 
       <TakenOrdersTotalCard activeOrders={store.activeOrders} />
+
+      {store.activeOrders.length > 0 && (
+        <div className="mb-6 bg-surface border border-surfaceHighlight rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0">
+              <Truck size={20} />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-textMain">Tienes {store.activeOrders.length} {store.activeOrders.length === 1 ? 'pedido activo' : 'pedidos activos'}</p>
+              <p className="text-xs text-textMuted">Pulsa para avanzar al siguiente estado de la entrega</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleNextStatus(store.activeOrders[0])}
+            className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 bg-primary hover:bg-primaryHover text-white font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-primary/20"
+          >
+            <Truck size={18} />
+            <span>
+              {store.activeOrders[0].status === OrderStatus.ACCEPTED ? 'Comenzar viaje (En camino)' : 'Finalizar entrega'}
+            </span>
+          </button>
+        </div>
+      )}
 
       {store.activeOrders.length === 0 ? (
         <div className="text-center py-16 px-4 bg-surface/60 rounded-2xl border border-dashed border-surfaceHighlight">
