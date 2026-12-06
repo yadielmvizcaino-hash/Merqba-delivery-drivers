@@ -7,6 +7,7 @@ import { ActiveOrderCard } from './components/ActiveOrderCard';
 import { MOCK_DRIVER, MOCK_ORDERS, MOCK_TRANSACTIONS } from './services/mockData';
 import { fetchPedidosFromSupabase, isSupabaseConfigured, updatePedidoStatusInSupabase } from './services/pedidosMapper';
 import {
+  deactivateRepartidorAccount,
   loginWithSupabase,
   logoutFromSupabase,
   registerWithSupabase,
@@ -525,6 +526,37 @@ const useAppStore = () => {
     setOrders(supabaseEnabled ? [] : MOCK_ORDERS);
   };
 
+  const deactivateAccount = async (): Promise<boolean> => {
+    if (activeOrders.length > 0) {
+      showToast(
+        'No puedes desactivar tu cuenta mientras tengas entregas activas en curso. Completa o libera tus pedidos primero.',
+        'error'
+      );
+      return false;
+    }
+
+    try {
+      await deactivateRepartidorAccount(session?.accessToken);
+      if (session?.userId) {
+        try {
+          localStorage.removeItem(`merqba_history_orders_${session.userId}`);
+        } catch {
+          // Ignore storage cleanup errors
+        }
+      }
+      setSession(null);
+      setDriver(MOCK_DRIVER);
+      setOrders(supabaseEnabled ? [] : MOCK_ORDERS);
+      showToast('Tu cuenta ha sido desactivada conservando tu historial.', 'info');
+      return true;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'No se pudo desactivar tu cuenta en Supabase.';
+      showToast(msg, 'error');
+      return false;
+    }
+  };
+
   const refreshProfile = async (silent = false) => {
     try {
       const restored = await restoreSessionFromCookies();
@@ -568,6 +600,7 @@ const useAppStore = () => {
     requestWithdrawal,
     handleAuthSuccess,
     logout,
+    deactivateAccount,
     setDriver,
     updateDriver: (data: Partial<DriverProfile>) => {
       setDriver((prev) => ({ ...prev, ...data }));
@@ -641,6 +674,7 @@ const ConfirmModal = ({
   message,
   confirmLabel = 'Confirmar',
   confirmVariant = 'primary',
+  isLoading = false,
   onConfirm,
   onCancel,
 }: {
@@ -649,6 +683,7 @@ const ConfirmModal = ({
   message: string;
   confirmLabel?: string;
   confirmVariant?: 'primary' | 'danger';
+  isLoading?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) => {
@@ -662,21 +697,23 @@ const ConfirmModal = ({
         <div className="flex items-center justify-end gap-3">
           <button
             type="button"
+            disabled={isLoading}
             onClick={onCancel}
-            className="min-h-[42px] px-5 py-2 rounded-xl text-sm font-medium text-textMuted hover:text-textMain hover:bg-surfaceElevated transition-colors"
+            className="min-h-[42px] px-5 py-2 rounded-xl text-sm font-medium text-textMuted hover:text-textMain hover:bg-surfaceElevated transition-colors disabled:opacity-50"
           >
             Cancelar
           </button>
           <button
             type="button"
+            disabled={isLoading}
             onClick={onConfirm}
-            className={`min-h-[42px] px-5 py-2 rounded-xl text-sm font-semibold text-white transition-colors ${
+            className={`min-h-[42px] px-5 py-2 rounded-xl text-sm font-semibold text-white transition-colors disabled:opacity-60 ${
               confirmVariant === 'danger'
                 ? 'bg-red-600 hover:bg-red-700'
                 : 'bg-primary hover:bg-primaryHover'
             }`}
           >
-            {confirmLabel}
+            {isLoading ? 'Procesando...' : confirmLabel}
           </button>
         </div>
       </div>
@@ -1411,6 +1448,7 @@ const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
   const [editingCard, setEditingCard] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [refreshingBiz, setRefreshingBiz] = useState(false);
 
   useEffect(() => {
@@ -1744,7 +1782,16 @@ const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
 
             <button
               type="button"
-              onClick={() => setShowDeleteModal(true)}
+              onClick={() => {
+                if (store.activeOrders.length > 0) {
+                  store.showToast(
+                    'No puedes desactivar tu cuenta mientras tengas entregas activas en curso.',
+                    'error'
+                  );
+                  return;
+                }
+                setShowDeleteModal(true);
+              }}
               className="bg-surface hover:bg-red-500/10 border border-surfaceHighlight hover:border-red-500/40 p-4 rounded-2xl flex items-center justify-between group transition-colors"
             >
               <div className="flex items-center gap-3">
@@ -1752,8 +1799,8 @@ const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                   <Trash2 size={18} className="text-red-400" />
                 </div>
                 <div className="text-left">
-                  <p className="text-sm font-semibold text-red-400">Eliminar cuenta</p>
-                  <p className="text-xs text-red-400/75">Borrar datos permanentemente</p>
+                  <p className="text-sm font-semibold text-red-400">Desactivar cuenta</p>
+                  <p className="text-xs text-red-400/75">Bloquear acceso y conservar historial</p>
                 </div>
               </div>
               <ChevronRight size={18} className="text-red-400/60" />
@@ -1764,16 +1811,23 @@ const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
 
       <ConfirmModal
         isOpen={showDeleteModal}
-        title="Eliminar cuenta de conductor"
-        message="Esta acción eliminará permanentemente tu perfil, historial de entregas y datos bancarios. ¿Deseas continuar?"
-        confirmLabel="Eliminar cuenta"
+        title="Desactivar cuenta de conductor"
+        message="Tu cuenta quedará desactivada y ya no podrás iniciar sesión hasta que un administrador la reactive, pero todos tus datos e historial de entregas se conservarán como respaldo. ¿Deseas continuar?"
+        confirmLabel="Desactivar cuenta"
         confirmVariant="danger"
-        onConfirm={() => {
-          setShowDeleteModal(false);
-          store.logout();
-          navigate('/login');
+        isLoading={deletingAccount}
+        onConfirm={async () => {
+          setDeletingAccount(true);
+          const ok = await store.deactivateAccount();
+          setDeletingAccount(false);
+          if (ok) {
+            setShowDeleteModal(false);
+            navigate('/login');
+          }
         }}
-        onCancel={() => setShowDeleteModal(false)}
+        onCancel={() => {
+          if (!deletingAccount) setShowDeleteModal(false);
+        }}
       />
     </PageShell>
   );

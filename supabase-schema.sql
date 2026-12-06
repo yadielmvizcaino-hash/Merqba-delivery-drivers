@@ -18,6 +18,7 @@ create table if not exists public."Repartidores" (
   vehicle_type text,
   license_plate text,
   is_available boolean not null default true,
+  deleted_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -29,6 +30,7 @@ alter table public."Repartidores" alter column email drop not null;
 alter table public."Repartidores" add column if not exists password_hash text;
 alter table public."Repartidores" add column if not exists auth_token uuid not null default gen_random_uuid();
 alter table public."Repartidores" add column if not exists "Asociado" jsonb not null default '[]'::jsonb;
+alter table public."Repartidores" add column if not exists deleted_at timestamptz;
 
 create index if not exists idx_repartidores_username_lower
   on public."Repartidores" (lower(username));
@@ -41,25 +43,26 @@ alter table public."Repartidores" enable row level security;
 -- Bloquear lectura directa de password_hash / auth_token / datos privados desde anon
 revoke all on public."Repartidores" from anon;
 revoke all on public."Repartidores" from authenticated;
-grant select (id, username, full_name, phone, vehicle_type, license_plate, is_available, "Asociado", created_at)
+grant select (id, username, full_name, phone, vehicle_type, license_plate, is_available, "Asociado", deleted_at, created_at)
   on public."Repartidores" to authenticated;
 
 drop policy if exists "Resolver email por username en login" on public."Repartidores";
 drop policy if exists "Repartidor crea su propio perfil" on public."Repartidores";
 drop policy if exists "Repartidor actualiza su propio perfil" on public."Repartidores";
 drop policy if exists "Repartidor ve su propio perfil" on public."Repartidores";
+drop policy if exists "Repartidor elimina su propio perfil" on public."Repartidores";
 
 create policy "Repartidor ve su propio perfil"
   on public."Repartidores"
   for select
   to authenticated
-  using (auth.uid() = id);
+  using (auth.uid() = id and deleted_at is null);
 
 create policy "Repartidor actualiza su propio perfil"
   on public."Repartidores"
   for update
   to authenticated
-  using (auth.uid() = id)
+  using (auth.uid() = id and deleted_at is null)
   with check (auth.uid() = id);
 
 -- 2. Funciones RPC seguras para registro, login y sesión sin correo electrónico
@@ -150,6 +153,10 @@ begin
     return null;
   end if;
 
+  if v_row.deleted_at is not null then
+    raise exception 'Esta cuenta fue desactivada. Contacta al administrador para reactivarla.';
+  end if;
+
   return jsonb_build_object(
     'id', v_row.id,
     'username', v_row.username,
@@ -180,6 +187,7 @@ begin
     from public."Repartidores"
    where id = p_repartidor_id
      and auth_token = p_auth_token
+     and deleted_at is null
    limit 1;
 
   if not found then
@@ -215,7 +223,32 @@ begin
          phone = coalesce(p_phone, phone),
          updated_at = now()
    where id = p_repartidor_id
-     and auth_token = p_auth_token;
+     and auth_token = p_auth_token
+     and deleted_at is null;
+  return found;
+end;
+$$;
+
+drop function if exists public.delete_repartidor_account(uuid, uuid);
+
+create or replace function public.deactivate_repartidor_account(
+  p_repartidor_id uuid,
+  p_auth_token uuid
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+begin
+  update public."Repartidores"
+     set deleted_at = now(),
+         is_available = false,
+         auth_token = gen_random_uuid(),
+         updated_at = now()
+   where id = p_repartidor_id
+     and auth_token = p_auth_token
+     and deleted_at is null;
   return found;
 end;
 $$;
@@ -224,3 +257,4 @@ grant execute on function public.register_repartidor(text, text, text) to anon, 
 grant execute on function public.login_repartidor(text, text) to anon, authenticated;
 grant execute on function public.get_repartidor_session_data(uuid, uuid) to anon, authenticated;
 grant execute on function public.update_repartidor_profile(uuid, uuid, text, text) to anon, authenticated;
+grant execute on function public.deactivate_repartidor_account(uuid, uuid) to anon, authenticated;

@@ -127,3 +127,23 @@ export async function logoutFromSupabase(accessToken?: string): Promise<void> {
     },
   }).catch(() => {});
 }
+
+export async function deactivateRepartidorAccount(accessToken?: string): Promise<void> {
+  const response = await fetch('/api/auth/account/deactivate', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'X-Requested-With': 'XMLHttpRequest',
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+  };
+
+  if (!response.ok) {
+    throw new Error(data.error || 'No se pudo desactivar la cuenta en Supabase.');
+  }
+}

@@ -1058,6 +1058,11 @@ async function startServer() {
       return;
     }
 
+    if (!rpc.ok && rpc.message && rpc.message.toLowerCase().includes('desactivada')) {
+      res.status(403).json({ error: rpc.message });
+      return;
+    }
+
     // Legacy fallback only if an account has an email or pre-migration Supabase Auth entry
     let emailToUse: string | null = identifier.includes('@')
       ? identifier
@@ -1295,6 +1300,89 @@ async function startServer() {
       }
     }
   );
+
+  const handleDeactivateAccount = async (req: AuthenticatedRequest, res: Response) => {
+    if (!verifyCsrfProtection(req)) {
+      res.status(403).json({ error: 'Solicitud rechazada por verificación de origen.' });
+      return;
+    }
+
+    const supabaseConfig = loadSupabasePublicConfig();
+    const userId = req.driverUser?.id;
+    const authToken = req.driverUser?.authToken;
+    const accessToken = req.driverUser?.accessToken;
+
+    if (!supabaseConfig || !userId || (!authToken && !accessToken)) {
+      res.status(401).json({ error: 'Sesión requerida.' });
+      return;
+    }
+
+    try {
+      if (authToken) {
+        const rpc = await callSupabaseRpc<boolean>(
+          supabaseConfig,
+          'deactivate_repartidor_account',
+          {
+            p_repartidor_id: userId,
+            p_auth_token: authToken,
+          }
+        );
+
+        if (!rpc.ok) {
+          if (rpc.missingRpc) {
+            res.status(503).json({
+              error:
+                'Falta crear la función deactivate_repartidor_account en Supabase (ejecuta supabase-schema.sql en el SQL Editor).',
+            });
+            return;
+          }
+          res.status(502).json({ error: rpc.message || 'No se pudo desactivar la cuenta.' });
+          return;
+        }
+
+        if (!rpc.data) {
+          clearSessionCookies(req, res);
+          res.status(404).json({ error: 'No se encontró la cuenta o ya estaba desactivada.' });
+          return;
+        }
+
+        clearSessionCookies(req, res);
+        res.json({ ok: true });
+        return;
+      }
+
+      const patchRes = await fetch(
+        `${supabaseConfig.url}/rest/v1/Repartidores?id=eq.${encodeURIComponent(userId)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            apikey: supabaseConfig.key,
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            Prefer: 'return=minimal',
+          },
+          body: JSON.stringify({
+            deleted_at: new Date().toISOString(),
+            is_available: false,
+            updated_at: new Date().toISOString(),
+          }),
+        }
+      );
+
+      if (!patchRes.ok) {
+        res.status(502).json({ error: 'No se pudo desactivar el perfil del repartidor en Supabase.' });
+        return;
+      }
+
+      clearSessionCookies(req, res);
+      res.json({ ok: true });
+    } catch {
+      res.status(502).json({ error: 'No se pudo conectar con Supabase para desactivar la cuenta.' });
+    }
+  };
+
+  app.post('/api/auth/account/deactivate', requireAuthenticatedDriver, handleDeactivateAccount);
+  app.delete('/api/auth/account', requireAuthenticatedDriver, handleDeactivateAccount);
 
   app.post('/api/auth/logout', async (req: Request, res: Response) => {
     if (!verifyCsrfProtection(req)) {
