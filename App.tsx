@@ -304,7 +304,16 @@ const useAppStore = () => {
   const refreshOrders = async () => {
     setLoading(true);
     try {
-      const liveOrders = await fetchPedidosFromSupabase();
+      const [liveOrders, restored] = await Promise.all([
+        fetchPedidosFromSupabase(),
+        restoreSessionFromCookies().catch(() => null),
+      ]);
+      if (restored?.profilePatch) {
+        setDriver((prev) => ({
+          ...prev,
+          ...restored.profilePatch,
+        }));
+      }
       if (liveOrders !== null) {
         applySyncedOrders(liveOrders);
       }
@@ -483,6 +492,25 @@ const useAppStore = () => {
     setOrders(supabaseEnabled ? [] : MOCK_ORDERS);
   };
 
+  const refreshProfile = async (silent = false) => {
+    try {
+      const restored = await restoreSessionFromCookies();
+      if (restored?.profilePatch) {
+        setDriver((prev) => ({
+          ...prev,
+          ...restored.profilePatch,
+        }));
+      }
+      if (!silent) {
+        showToast('Perfil y negocios asociados actualizados.', 'info');
+      }
+    } catch {
+      if (!silent) {
+        showToast('No se pudo actualizar los negocios asociados.', 'error');
+      }
+    }
+  };
+
   return {
     authChecking,
     session,
@@ -497,6 +525,7 @@ const useAppStore = () => {
     showToast,
     clearToast: () => setToast(null),
     refreshOrders,
+    refreshProfile,
     acceptOrder,
     cancelOrder,
     updateOrderStatus,
@@ -1325,6 +1354,11 @@ const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
   const [editingCard, setEditingCard] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [refreshingBiz, setRefreshingBiz] = useState(false);
+
+  useEffect(() => {
+    store.refreshProfile(true);
+  }, []);
 
   const [tempCard, setTempCard] = useState(store.driver.cardNumber || '');
   const [tempProfile, setTempProfile] = useState({
@@ -1334,6 +1368,12 @@ const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
   });
 
   const affiliatedBusinesses = store.driver.affiliatedBusinesses || [];
+
+  const handleRefreshBusinesses = async () => {
+    setRefreshingBiz(true);
+    await store.refreshProfile(false);
+    setRefreshingBiz(false);
+  };
 
   const saveCard = () => {
     store.updateDriver({ cardNumber: tempCard });
@@ -1541,9 +1581,20 @@ const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                 <Building2 size={18} className="text-primary" />
                 <span>Negocios afiliados</span>
               </h3>
-              <span className="text-xs font-mono text-textMuted">
-                {affiliatedBusinesses.length} {affiliatedBusinesses.length === 1 ? 'comercio' : 'comercios'}
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-mono text-textMuted">
+                  {affiliatedBusinesses.length} {affiliatedBusinesses.length === 1 ? 'comercio' : 'comercios'}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRefreshBusinesses}
+                  disabled={refreshingBiz}
+                  className="text-xs font-semibold text-primary hover:underline flex items-center gap-1 disabled:opacity-50"
+                >
+                  <RefreshCw size={12} className={refreshingBiz ? 'animate-spin' : ''} />
+                  <span>Actualizar</span>
+                </button>
+              </div>
             </div>
 
             {affiliatedBusinesses.length > 0 ? (

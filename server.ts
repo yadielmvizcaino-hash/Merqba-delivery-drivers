@@ -291,12 +291,170 @@ interface RpcDriverRow {
   vehicle_type?: string | null;
   license_plate?: string | null;
   auth_token?: string | null;
-  affiliatedBusinesses?: Array<{
-    id: string;
-    name: string;
-    email?: string | null;
-    status?: string;
-  }>;
+  Asociado?: unknown;
+  asociado?: unknown;
+  affiliatedBusinesses?: unknown;
+}
+
+interface NormalizedAffiliatedBusiness {
+  id: string;
+  name: string;
+  email?: string;
+  status: 'active' | 'pending';
+}
+
+function extractBusinessNameFromObj(obj: Record<string, unknown>): string {
+  const directKeys = [
+    'name',
+    'business_name',
+    'store_name',
+    'shop_name',
+    'storeName',
+    'nombre',
+    'nombre_tienda',
+    'nombre_negocio',
+    'tienda',
+    'negocio',
+    'comercio',
+    'store',
+    'shop',
+    'vendor',
+    'vendor_name',
+    'empresa',
+    'razon_social',
+    'title',
+    'label',
+    'value',
+  ];
+
+  for (const key of directKeys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim();
+    }
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const nested = extractBusinessNameFromObj(val as Record<string, unknown>);
+      if (nested) return nested;
+    }
+  }
+  return '';
+}
+
+function normalizeAffiliatedBusinesses(raw: unknown): NormalizedAffiliatedBusiness[] {
+  let value = raw;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return [];
+    try {
+      value = JSON.parse(trimmed);
+    } catch {
+      value = trimmed
+        .split(/[\n,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+  }
+
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    const wrapperList =
+      obj.negocios ??
+      obj.tiendas ??
+      obj.asociados ??
+      obj.Asociado ??
+      obj.asociado ??
+      obj.stores ??
+      obj.businesses ??
+      obj.affiliatedBusinesses ??
+      obj.items ??
+      obj.data;
+
+    if (Array.isArray(wrapperList)) {
+      value = wrapperList;
+    } else if (extractBusinessNameFromObj(obj)) {
+      value = [obj];
+    } else {
+      const entries = Object.entries(obj);
+      const mapped: unknown[] = [];
+      for (const [k, v] of entries) {
+        if (typeof v === 'boolean') {
+          if (v) mapped.push({ id: k, name: k, status: 'active' });
+        } else if (typeof v === 'string') {
+          mapped.push({ id: k, name: v, status: 'active' });
+        } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+          mapped.push({ id: k, ...(v as Record<string, unknown>) });
+        }
+      }
+      value = mapped;
+    }
+  }
+
+  if (!Array.isArray(value)) return [];
+
+  const result: NormalizedAffiliatedBusiness[] = [];
+  const seen = new Set<string>();
+
+  for (let i = 0; i < value.length; i++) {
+    const item = value[i];
+    if (typeof item === 'string' || typeof item === 'number') {
+      const text = String(item).trim();
+      if (!text) continue;
+      const dedupeKey = text.toLowerCase();
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      result.push({
+        id: typeof item === 'number' ? String(item) : `asoc-${i + 1}`,
+        name: typeof item === 'number' ? `Comercio #${text}` : text,
+        status: 'active',
+      });
+      continue;
+    }
+
+    if (item && typeof item === 'object') {
+      const obj = item as Record<string, unknown>;
+      const rawId = obj.id ?? obj.vendor_id ?? obj.dokan_vendor_id ?? obj.store_id ?? obj.shop_id;
+      const id =
+        rawId !== undefined && rawId !== null && String(rawId).trim() !== ''
+          ? String(rawId).trim()
+          : `asoc-${i + 1}`;
+
+      const extractedName = extractBusinessNameFromObj(obj);
+      const name =
+        extractedName ||
+        (rawId !== undefined && rawId !== null && String(rawId).trim() !== ''
+          ? `Comercio #${String(rawId).trim()}`
+          : '');
+      if (!name) continue;
+
+      const dedupeKey = `${name.toLowerCase()}::${id}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const rawEmail = obj.email ?? obj.business_email ?? obj.store_email ?? obj.correo;
+      const email = typeof rawEmail === 'string' && rawEmail.trim() ? rawEmail.trim() : undefined;
+
+      const rawStatus =
+        typeof (obj.status ?? obj.estado) === 'string'
+          ? String(obj.status ?? obj.estado).trim().toLowerCase()
+          : '';
+      const isInactive =
+        rawStatus === 'pending' ||
+        rawStatus === 'pendiente' ||
+        rawStatus === 'inactive' ||
+        rawStatus === 'inactivo' ||
+        obj.activo === false ||
+        obj.active === false;
+
+      result.push({
+        id,
+        name,
+        ...(email ? { email } : {}),
+        status: isInactive ? 'pending' : 'active',
+      });
+    }
+  }
+
+  return result;
 }
 
 interface RpcCallResult<T> {
@@ -363,14 +521,9 @@ async function callSupabaseRpc<T>(
 }
 
 function buildProfilePatchFromRpcRow(row: RpcDriverRow): Record<string, unknown> {
-  const affiliatedBusinesses = Array.isArray(row.affiliatedBusinesses)
-    ? row.affiliatedBusinesses.map((b) => ({
-        id: b.id,
-        name: b.name,
-        ...(b.email ? { email: b.email } : {}),
-        status: b.status === 'pending' ? ('pending' as const) : ('active' as const),
-      }))
-    : [];
+  const affiliatedBusinesses = normalizeAffiliatedBusinesses(
+    row.Asociado ?? row.asociado ?? row.affiliatedBusinesses
+  );
 
   return {
     id: row.id,
@@ -482,53 +635,30 @@ async function buildDriverProfilePatch(
     phone?: string;
     vehicle_type?: string;
     license_plate?: string;
+    Asociado?: unknown;
+    asociado?: unknown;
   } = {};
-  let affiliatedBusinesses: Array<{
-    id: string;
-    name: string;
-    email?: string;
-    status: 'active' | 'pending';
-  }> = [];
+  let affiliatedBusinesses: NormalizedAffiliatedBusiness[] = [];
 
   try {
-    const [repRes, bizRes] = await Promise.all([
-      fetch(
-        `${supabaseConfig.url}/rest/v1/Repartidores?id=eq.${encodeURIComponent(user.id)}&select=username,full_name,phone,vehicle_type,license_plate&limit=1`,
-        {
-          headers: {
-            apikey: supabaseConfig.key,
-            Authorization: `Bearer ${accessToken}`,
-          },
-        }
-      ),
-      fetch(
-        `${supabaseConfig.url}/rest/v1/NegociosAfiliados?repartidor_id=eq.${encodeURIComponent(user.id)}&select=id,business_name,business_email,status&order=created_at.desc`,
-        {
-          headers: {
-            apikey: supabaseConfig.key,
-            Authorization: `Bearer ${accessToken}`,
-          },
-        }
-      ),
-    ]);
+    const repRes = await fetch(
+      `${supabaseConfig.url}/rest/v1/Repartidores?id=eq.${encodeURIComponent(user.id)}&select=username,full_name,phone,vehicle_type,license_plate,%22Asociado%22&limit=1`,
+      {
+        headers: {
+          apikey: supabaseConfig.key,
+          Authorization: `Bearer ${accessToken}`,
+        },
+      }
+    );
 
     if (repRes.ok) {
       const repRows = (await repRes.json()) as Array<typeof tableData>;
-      if (repRows?.[0]) tableData = repRows[0];
-    }
-    if (bizRes.ok) {
-      const bizRows = (await bizRes.json()) as Array<{
-        id: string;
-        business_name: string;
-        business_email?: string | null;
-        status: string;
-      }>;
-      affiliatedBusinesses = bizRows.map((b) => ({
-        id: b.id,
-        name: b.business_name,
-        email: b.business_email || undefined,
-        status: b.status === 'pending' ? 'pending' : 'active',
-      }));
+      if (repRows?.[0]) {
+        tableData = repRows[0];
+        affiliatedBusinesses = normalizeAffiliatedBusinesses(
+          tableData.Asociado ?? tableData.asociado
+        );
+      }
     }
   } catch {
     // Non-blocking profile enrichment

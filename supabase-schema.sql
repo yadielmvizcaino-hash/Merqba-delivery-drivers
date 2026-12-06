@@ -14,6 +14,7 @@ create table if not exists public."Repartidores" (
   phone text,
   password_hash text,
   auth_token uuid not null default gen_random_uuid(),
+  "Asociado" jsonb not null default '[]'::jsonb,
   vehicle_type text,
   license_plate text,
   is_available boolean not null default true,
@@ -27,16 +28,20 @@ alter table public."Repartidores" alter column id set default gen_random_uuid();
 alter table public."Repartidores" alter column email drop not null;
 alter table public."Repartidores" add column if not exists password_hash text;
 alter table public."Repartidores" add column if not exists auth_token uuid not null default gen_random_uuid();
+alter table public."Repartidores" add column if not exists "Asociado" jsonb not null default '[]'::jsonb;
 
 create index if not exists idx_repartidores_username_lower
   on public."Repartidores" (lower(username));
+
+create index if not exists idx_repartidores_asociado
+  on public."Repartidores" using gin ("Asociado");
 
 alter table public."Repartidores" enable row level security;
 
 -- Bloquear lectura directa de password_hash / auth_token / datos privados desde anon
 revoke all on public."Repartidores" from anon;
 revoke all on public."Repartidores" from authenticated;
-grant select (id, username, full_name, phone, vehicle_type, license_plate, is_available, created_at)
+grant select (id, username, full_name, phone, vehicle_type, license_plate, is_available, "Asociado", created_at)
   on public."Repartidores" to authenticated;
 
 drop policy if exists "Resolver email por username en login" on public."Repartidores";
@@ -57,27 +62,7 @@ create policy "Repartidor actualiza su propio perfil"
   using (auth.uid() = id)
   with check (auth.uid() = id);
 
--- 2. Tabla de negocios afiliados (solo lectura para el repartidor; gestionada por tiendas/Dokan)
-create table if not exists public."NegociosAfiliados" (
-  id uuid primary key default gen_random_uuid(),
-  repartidor_id uuid not null references public."Repartidores"(id) on delete cascade,
-  dokan_vendor_id integer,
-  business_name text not null,
-  business_email text,
-  status text not null default 'active' check (status in ('active', 'pending')),
-  created_at timestamptz not null default now()
-);
-
-alter table public."NegociosAfiliados" enable row level security;
-
-drop policy if exists "Repartidor ve sus negocios afiliados" on public."NegociosAfiliados";
-create policy "Repartidor ve sus negocios afiliados"
-  on public."NegociosAfiliados"
-  for select
-  to authenticated
-  using (auth.uid() = repartidor_id);
-
--- 3. Funciones RPC seguras para registro, login y sesión sin correo electrónico
+-- 2. Funciones RPC seguras para registro, login y sesión sin correo electrónico
 
 create or replace function public.register_repartidor(
   p_username text,
@@ -133,7 +118,7 @@ begin
     'full_name', coalesce(v_row.full_name, v_row.username),
     'phone', coalesce(v_row.phone, ''),
     'auth_token', v_row.auth_token,
-    'affiliatedBusinesses', '[]'::jsonb
+    'Asociado', coalesce(v_row."Asociado", '[]'::jsonb)
   );
 end;
 $$;
@@ -150,7 +135,6 @@ as $$
 declare
   v_username text := trim(coalesce(p_username, ''));
   v_row public."Repartidores"%rowtype;
-  v_businesses jsonb;
 begin
   select *
     into v_row
@@ -166,21 +150,6 @@ begin
     return null;
   end if;
 
-  select coalesce(
-    jsonb_agg(
-      jsonb_build_object(
-        'id', n.id,
-        'name', n.business_name,
-        'email', n.business_email,
-        'status', n.status
-      ) order by n.created_at desc
-    ),
-    '[]'::jsonb
-  )
-  into v_businesses
-  from public."NegociosAfiliados" n
-  where n.repartidor_id = v_row.id;
-
   return jsonb_build_object(
     'id', v_row.id,
     'username', v_row.username,
@@ -189,7 +158,7 @@ begin
     'vehicle_type', v_row.vehicle_type,
     'license_plate', v_row.license_plate,
     'auth_token', v_row.auth_token,
-    'affiliatedBusinesses', v_businesses
+    'Asociado', coalesce(v_row."Asociado", '[]'::jsonb)
   );
 end;
 $$;
@@ -205,7 +174,6 @@ set search_path = public
 as $$
 declare
   v_row public."Repartidores"%rowtype;
-  v_businesses jsonb;
 begin
   select *
     into v_row
@@ -218,21 +186,6 @@ begin
     return null;
   end if;
 
-  select coalesce(
-    jsonb_agg(
-      jsonb_build_object(
-        'id', n.id,
-        'name', n.business_name,
-        'email', n.business_email,
-        'status', n.status
-      ) order by n.created_at desc
-    ),
-    '[]'::jsonb
-  )
-  into v_businesses
-  from public."NegociosAfiliados" n
-  where n.repartidor_id = v_row.id;
-
   return jsonb_build_object(
     'id', v_row.id,
     'username', v_row.username,
@@ -240,7 +193,7 @@ begin
     'phone', coalesce(v_row.phone, ''),
     'vehicle_type', v_row.vehicle_type,
     'license_plate', v_row.license_plate,
-    'affiliatedBusinesses', v_businesses
+    'Asociado', coalesce(v_row."Asociado", '[]'::jsonb)
   );
 end;
 $$;
