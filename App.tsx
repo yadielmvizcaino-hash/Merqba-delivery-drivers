@@ -933,27 +933,28 @@ const Dashboard = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
         </div>
       ) : filteredOrders.length === 0 ? (
         (() => {
-          const activeVendorCount = (store.driver.affiliatedBusinesses || []).filter(
+          const activeVendors = (store.driver.affiliatedBusinesses || []).filter(
             (b) => b.status === 'active'
-          ).length;
+          );
+          const vendorNames = activeVendors.map((b) => b.name).join(', ');
           return (
             <div className="text-center py-16 px-4 bg-surface/60 rounded-2xl border border-dashed border-surfaceHighlight">
               <div className="w-12 h-12 rounded-2xl bg-surfaceElevated border border-surfaceHighlight flex items-center justify-center mx-auto mb-4 text-textMuted">
                 <Package size={24} />
               </div>
               <p className="text-base font-semibold text-textMain mb-1">
-                {activeVendorCount === 0
+                {activeVendors.length === 0
                   ? 'Sin vendedor asociado activo'
-                  : 'No hay pedidos disponibles'}
+                  : 'No hay envíos disponibles'}
               </p>
               <p className="text-sm text-textMuted mb-5 max-w-md mx-auto">
-                {activeVendorCount === 0
+                {activeVendors.length === 0
                   ? 'Solo puedes ver pedidos de los negocios asociados a tu cuenta. Verifica tus negocios afiliados en tu perfil.'
                   : hasActiveFilters
                     ? 'Ningún pedido coincide con tus filtros actuales.'
-                    : 'No hay solicitudes pendientes de tus negocios asociados en este momento.'}
+                    : `No hay pedidos pendientes para ${vendorNames} en este momento.`}
               </p>
-              {activeVendorCount === 0 ? (
+              {activeVendors.length === 0 ? (
                 <button
                   type="button"
                   onClick={() => navigate('/profile')}

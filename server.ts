@@ -399,12 +399,13 @@ function normalizeAffiliatedBusinesses(raw: unknown): NormalizedAffiliatedBusine
     if (typeof item === 'string' || typeof item === 'number') {
       const text = String(item).trim();
       if (!text) continue;
+      const isNumericId = /^\d+$/.test(text);
       const dedupeKey = text.toLowerCase();
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
       result.push({
-        id: typeof item === 'number' ? String(item) : `asoc-${i + 1}`,
-        name: typeof item === 'number' ? `Comercio #${text}` : text,
+        id: isNumericId ? text : `asoc-${i + 1}`,
+        name: isNumericId ? `Comercio #${text}` : text,
         status: 'active',
       });
       continue;
@@ -419,14 +420,17 @@ function normalizeAffiliatedBusinesses(raw: unknown): NormalizedAffiliatedBusine
           : `asoc-${i + 1}`;
 
       const extractedName = extractBusinessNameFromObj(obj);
+      const effectiveId =
+        /^\d+$/.test(extractedName) && !/^\d+$/.test(id) ? extractedName : id;
       const name =
-        extractedName ||
-        (rawId !== undefined && rawId !== null && String(rawId).trim() !== ''
-          ? `Comercio #${String(rawId).trim()}`
-          : '');
+        extractedName && !/^\d+$/.test(extractedName)
+          ? extractedName
+          : /^\d+$/.test(effectiveId)
+            ? `Comercio #${effectiveId}`
+            : extractedName;
       if (!name) continue;
 
-      const dedupeKey = `${name.toLowerCase()}::${id}`;
+      const dedupeKey = `${name.toLowerCase()}::${effectiveId}`;
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
 
@@ -446,7 +450,7 @@ function normalizeAffiliatedBusinesses(raw: unknown): NormalizedAffiliatedBusine
         obj.active === false;
 
       result.push({
-        id,
+        id: effectiveId,
         name,
         ...(email ? { email } : {}),
         status: isInactive ? 'pending' : 'active',
@@ -455,6 +459,68 @@ function normalizeAffiliatedBusinesses(raw: unknown): NormalizedAffiliatedBusine
   }
 
   return result;
+}
+
+const dokanStoreCache = new Map<string, { name: string; expiresAt: number }>();
+const DOKAN_CACHE_TTL_MS = 10 * 60 * 1000;
+
+async function resolveDokanStoreName(wooBaseUrl: string, vendorId: string): Promise<string | null> {
+  if (!/^\d+$/.test(vendorId)) return null;
+  const cacheKey = `${wooBaseUrl}::${vendorId}`;
+  const cached = dokanStoreCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.name;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
+  try {
+    const res = await fetch(`${wooBaseUrl}/wp-json/dokan/v1/stores/${vendorId}`, {
+      headers: {
+        'User-Agent': 'MerqbaDelivery/1.0',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      store_name?: string;
+      shop_name?: string;
+      first_name?: string;
+    };
+    const storeName =
+      (typeof data?.store_name === 'string' && data.store_name.trim()) ||
+      (typeof data?.shop_name === 'string' && data.shop_name.trim()) ||
+      (typeof data?.first_name === 'string' && data.first_name.trim()) ||
+      '';
+    if (!storeName) return null;
+    dokanStoreCache.set(cacheKey, {
+      name: storeName,
+      expiresAt: Date.now() + DOKAN_CACHE_TTL_MS,
+    });
+    return storeName;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function enrichAffiliatedBusinessesWithDokan(
+  businesses: NormalizedAffiliatedBusiness[],
+  wooBaseUrl: string | null
+): Promise<NormalizedAffiliatedBusiness[]> {
+  if (businesses.length === 0) return businesses;
+  const baseUrl = wooBaseUrl || 'https://merqba.com';
+  return Promise.all(
+    businesses.map(async (biz) => {
+      const needsLookup =
+        /^\d+$/.test(biz.id) &&
+        (/^\d+$/.test(biz.name) || /^Comercio #\d+$/i.test(biz.name));
+      if (!needsLookup) return biz;
+      const storeName = await resolveDokanStoreName(baseUrl, biz.id);
+      return storeName ? { ...biz, name: storeName } : biz;
+    })
+  );
 }
 
 interface RpcCallResult<T> {
@@ -520,9 +586,16 @@ async function callSupabaseRpc<T>(
   }
 }
 
-function buildProfilePatchFromRpcRow(row: RpcDriverRow): Record<string, unknown> {
-  const affiliatedBusinesses = normalizeAffiliatedBusinesses(
+async function buildProfilePatchFromRpcRow(
+  row: RpcDriverRow,
+  wooBaseUrl: string | null = null
+): Promise<Record<string, unknown>> {
+  const rawBusinesses = normalizeAffiliatedBusinesses(
     row.Asociado ?? row.asociado ?? row.affiliatedBusinesses
+  );
+  const affiliatedBusinesses = await enrichAffiliatedBusinessesWithDokan(
+    rawBusinesses,
+    wooBaseUrl
   );
 
   return {
@@ -626,7 +699,8 @@ async function buildDriverProfilePatch(
   supabaseConfig: { url: string; key: string },
   user: SupabaseUserPayload,
   accessToken: string,
-  fallbackUsername?: string
+  fallbackUsername?: string,
+  wooBaseUrl: string | null = null
 ): Promise<Record<string, unknown>> {
   const meta = user.user_metadata || {};
   let tableData: {
@@ -655,8 +729,12 @@ async function buildDriverProfilePatch(
       const repRows = (await repRes.json()) as Array<typeof tableData>;
       if (repRows?.[0]) {
         tableData = repRows[0];
-        affiliatedBusinesses = normalizeAffiliatedBusinesses(
+        const normalized = normalizeAffiliatedBusinesses(
           tableData.Asociado ?? tableData.asociado
+        );
+        affiliatedBusinesses = await enrichAffiliatedBusinessesWithDokan(
+          normalized,
+          wooBaseUrl
         );
       }
     }
@@ -849,7 +927,8 @@ async function startServer() {
             return;
           }
 
-          const profilePatch = buildProfilePatchFromRpcRow(rpc.data);
+          const { wooBaseUrl } = resolveWooCommerceConfig();
+          const profilePatch = await buildProfilePatchFromRpcRow(rpc.data, wooBaseUrl);
           res.json({
             authenticated: true,
             session: {
@@ -914,7 +993,14 @@ async function startServer() {
       return;
     }
 
-    const profilePatch = await buildDriverProfilePatch(supabaseConfig, user, accessToken);
+    const { wooBaseUrl } = resolveWooCommerceConfig();
+    const profilePatch = await buildDriverProfilePatch(
+      supabaseConfig,
+      user,
+      accessToken,
+      undefined,
+      wooBaseUrl
+    );
     res.json({
       authenticated: true,
       session: {
@@ -958,7 +1044,8 @@ async function startServer() {
         username: rpc.data.username,
         authToken: rpc.data.auth_token,
       });
-      const profilePatch = buildProfilePatchFromRpcRow(rpc.data);
+      const { wooBaseUrl } = resolveWooCommerceConfig();
+      const profilePatch = await buildProfilePatchFromRpcRow(rpc.data, wooBaseUrl);
       res.json({
         session: {
           accessToken: 'cookie-session',
@@ -1010,11 +1097,13 @@ async function startServer() {
 
       setSessionCookies(req, res, data.access_token, data.refresh_token);
       const fallbackUsername = !identifier.includes('@') ? identifier : undefined;
+      const { wooBaseUrl } = resolveWooCommerceConfig();
       const profilePatch = await buildDriverProfilePatch(
         supabaseConfig,
         data.user,
         data.access_token,
-        fallbackUsername
+        fallbackUsername,
+        wooBaseUrl
       );
 
       res.json({
@@ -1112,7 +1201,8 @@ async function startServer() {
       authToken: row.auth_token,
     });
 
-    const profilePatch = buildProfilePatchFromRpcRow(row);
+    const { wooBaseUrl } = resolveWooCommerceConfig();
+    const profilePatch = await buildProfilePatchFromRpcRow(row, wooBaseUrl);
     res.json({
       session: {
         accessToken: 'cookie-session',
