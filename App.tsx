@@ -150,21 +150,40 @@ const useAppStore = () => {
     }, 3200);
   };
 
+  const normalizeVendorName = (value: string): string =>
+    value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+
   const allowedVendors = useMemo(() => {
     return new Set(
       (driver.affiliatedBusinesses || [])
         .filter((b) => b.status === 'active')
-        .map((b) => b.name.trim().toLowerCase())
+        .map((b) => normalizeVendorName(b.name))
+        .filter(Boolean)
     );
   }, [driver.affiliatedBusinesses]);
 
   const matchesDriverStore = useMemo(() => {
     return (order: Order) => {
-      if (allowedVendors.size === 0) return true;
-      if (!order.storeName) return false;
-      return allowedVendors.has(order.storeName.trim().toLowerCase());
+      if (allowedVendors.size === 0) return false;
+      const candidates = [
+        order.storeName,
+        order.rawPedido?.line_item_shop_name,
+        order.rawPedido?.shipping_company,
+        order.rawPedido?.billing_company,
+      ].filter((v): v is string => Boolean(v && v.trim()));
+      return candidates.some((c) => allowedVendors.has(normalizeVendorName(c)));
     };
   }, [allowedVendors]);
+
+  const matchesDriverStoreRef = useRef(matchesDriverStore);
+  useEffect(() => {
+    matchesDriverStoreRef.current = matchesDriverStore;
+  }, [matchesDriverStore]);
 
   // Derive active, available, and history orders strictly scoped to driver's assigned stores
   const activeOrders = orders.filter(
@@ -212,14 +231,18 @@ const useAppStore = () => {
   };
 
   const applySyncedOrders = (liveOrders: Order[]) => {
+    const isDriverStore = matchesDriverStoreRef.current;
     const prevById = new Map<string, Order>(ordersRef.current.map((o) => [o.id, o]));
     const newlyCancelled = liveOrders.filter((o) => {
       if (o.status !== OrderStatus.CANCELLED) return false;
+      if (!isDriverStore(o)) return false;
       const prev = prevById.get(o.id);
       return prev && prev.status !== OrderStatus.CANCELLED;
     });
 
-    const allCancelled = liveOrders.filter((o) => o.status === OrderStatus.CANCELLED);
+    const allCancelled = liveOrders.filter(
+      (o) => o.status === OrderStatus.CANCELLED && isDriverStore(o)
+    );
     revertCancelledEarnings(allCancelled);
 
     // Credit earnings when WooCommerce / store marks a driver-handled order as completed
@@ -228,6 +251,7 @@ const useAppStore = () => {
     );
     const newlyCompleted = liveOrders.filter((o) => {
       if (o.status !== OrderStatus.COMPLETED) return false;
+      if (!isDriverStore(o)) return false;
       if (!handledOrderIdsRef.current.includes(o.id)) return false;
       if (creditedNumbers.has(o.orderNumber)) return false;
       const prev = prevById.get(o.id);
@@ -274,8 +298,17 @@ const useAppStore = () => {
     let active = true;
     setLoading(supabaseEnabled);
     const syncPedidos = (isInitial = false) => {
-      fetchPedidosFromSupabase()
-        .then((liveOrders) => {
+      Promise.all([
+        fetchPedidosFromSupabase(),
+        !isInitial ? restoreSessionFromCookies().catch(() => null) : Promise.resolve(null),
+      ])
+        .then(([liveOrders, restored]) => {
+          if (active && restored?.profilePatch) {
+            setDriver((prev) => ({
+              ...prev,
+              ...restored.profilePatch,
+            }));
+          }
           if (active && liveOrders !== null) {
             applySyncedOrders(liveOrders);
           }
@@ -339,7 +372,7 @@ const useAppStore = () => {
 
   const acceptOrder = (orderId: string) => {
     const target = orders.find((o) => o.id === orderId);
-    if (!target || target.status === OrderStatus.CANCELLED) return;
+    if (!target || target.status === OrderStatus.CANCELLED || !matchesDriverStore(target)) return;
     markOrderHandled(orderId);
     setOrders((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, status: OrderStatus.ACCEPTED } : o))
@@ -363,7 +396,7 @@ const useAppStore = () => {
   const updateOrderStatus = (orderId: string, newStatus: OrderStatus) => {
     if (newStatus === OrderStatus.COMPLETED) return;
     const target = ordersRef.current.find((o) => o.id === orderId);
-    if (!target) return;
+    if (!target || !matchesDriverStore(target)) return;
     if (target.status === OrderStatus.CANCELLED && newStatus !== OrderStatus.CANCELLED) {
       showToast(`El pedido ${target.orderNumber} fue cancelado por el cliente.`, 'error');
       return;
@@ -899,26 +932,49 @@ const Dashboard = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
           ))}
         </div>
       ) : filteredOrders.length === 0 ? (
-        <div className="text-center py-16 px-4 bg-surface/60 rounded-2xl border border-dashed border-surfaceHighlight">
-          <div className="w-12 h-12 rounded-2xl bg-surfaceElevated border border-surfaceHighlight flex items-center justify-center mx-auto mb-4 text-textMuted">
-            <Package size={24} />
-          </div>
-          <p className="text-base font-semibold text-textMain mb-1">No hay pedidos disponibles</p>
-          <p className="text-sm text-textMuted mb-5">
-            {hasActiveFilters
-              ? 'Ningún pedido coincide con tus filtros actuales.'
-              : 'No hay solicitudes pendientes disponibles en este momento.'}
-          </p>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="min-h-[42px] px-5 py-2 bg-primary hover:bg-primaryHover text-white text-sm font-semibold rounded-xl transition-colors"
-            >
-              Limpiar filtros
-            </button>
-          )}
-        </div>
+        (() => {
+          const activeVendorCount = (store.driver.affiliatedBusinesses || []).filter(
+            (b) => b.status === 'active'
+          ).length;
+          return (
+            <div className="text-center py-16 px-4 bg-surface/60 rounded-2xl border border-dashed border-surfaceHighlight">
+              <div className="w-12 h-12 rounded-2xl bg-surfaceElevated border border-surfaceHighlight flex items-center justify-center mx-auto mb-4 text-textMuted">
+                <Package size={24} />
+              </div>
+              <p className="text-base font-semibold text-textMain mb-1">
+                {activeVendorCount === 0
+                  ? 'Sin vendedor asociado activo'
+                  : 'No hay pedidos disponibles'}
+              </p>
+              <p className="text-sm text-textMuted mb-5 max-w-md mx-auto">
+                {activeVendorCount === 0
+                  ? 'Solo puedes ver pedidos de los negocios asociados a tu cuenta. Verifica tus negocios afiliados en tu perfil.'
+                  : hasActiveFilters
+                    ? 'Ningún pedido coincide con tus filtros actuales.'
+                    : 'No hay solicitudes pendientes de tus negocios asociados en este momento.'}
+              </p>
+              {activeVendorCount === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => navigate('/profile')}
+                  className="min-h-[42px] px-5 py-2 bg-primary hover:bg-primaryHover text-white text-sm font-semibold rounded-xl transition-colors"
+                >
+                  Ver Mi Perfil
+                </button>
+              ) : (
+                hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="min-h-[42px] px-5 py-2 bg-primary hover:bg-primaryHover text-white text-sm font-semibold rounded-xl transition-colors"
+                  >
+                    Limpiar filtros
+                  </button>
+                )
+              )}
+            </div>
+          );
+        })()
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filteredOrders.map((order) => (
