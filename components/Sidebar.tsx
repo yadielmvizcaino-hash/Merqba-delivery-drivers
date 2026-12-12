@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Package, History, Wallet, User, LogOut, Bike } from 'lucide-react';
+import { Home, Package, History, Wallet, User, LogOut } from 'lucide-react';
 
 interface SidebarProps {
   currentTab: string;
@@ -37,12 +37,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside className={`w-72 bg-surface border-r border-surfaceHighlight flex-col h-full select-none ${className}`}>
       {/* Brand */}
-      <div className="px-6 py-6 flex items-center gap-3 border-b border-surfaceHighlight">
-        <div className="w-9 h-9 bg-primary/15 border border-primary/30 rounded-xl flex items-center justify-center shrink-0">
-          <Bike size={20} className="text-primary" />
-        </div>
-        <span className="text-lg font-bold text-textMain tracking-tight whitespace-nowrap shrink-0">
-          Merqba <span className="text-primary">Delivery</span>
+      <div className="px-5 py-5 flex items-center justify-between gap-2 border-b border-surfaceHighlight bg-black">
+        <img
+          src="/assets/aistudio/merqba_logo_HD_fe5c172d.png"
+          alt="Merqba"
+          referrerPolicy="no-referrer"
+          className="h-9 w-auto object-contain rounded-lg"
+        />
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-brandAmber whitespace-nowrap shrink-0">
+          Drivers
         </span>
       </div>
 
@@ -56,7 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => onTabChange(item.id)}
               className={`w-full min-h-[44px] flex items-center justify-between px-4 py-2.5 rounded-xl text-sm transition-colors duration-150 whitespace-nowrap shrink-0 ${
                 isActive
-                  ? 'bg-primary text-white font-semibold'
+                  ? 'bg-gradient-to-r from-primary to-brandAmber text-onPrimary font-semibold'
                   : 'text-textMuted hover:bg-surfaceElevated hover:text-textMain font-medium'
               }`}
             >
@@ -68,7 +71,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {item.id === 'my-orders' && pendingCount > 0 && (
                 <span
                   className={`font-mono tabular-nums text-xs font-semibold px-1.5 py-0.5 rounded-md ${
-                    isActive ? 'bg-white/20 text-white' : 'bg-primary/15 text-primary'
+                    isActive ? 'bg-black/20 text-onPrimary' : 'bg-primary/15 text-primary'
                   }`}
                 >
                   {pendingCount}

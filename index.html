@@ -7,7 +7,10 @@
     <meta name="description" content="Aplicación móvil y web para repartidores de Merqba. Gestión de pedidos, seguimiento de entregas y control de ganancias." />
     <meta property="og:title" content="Merqba Delivery - Drivers" />
     <meta property="og:description" content="Aplicación móvil y web para repartidores de Merqba. Gestión de pedidos, seguimiento de entregas y control de ganancias." />
-    <link rel="icon" type="image/png" href="/favicon.png" />
+    <meta property="og:image" content="/assets/aistudio/Icono_de_entrega_r_pida_Merqba_36a42be7.png" />
+    <link rel="icon" type="image/png" href="/assets/aistudio/Icono_de_entrega_r_pida_Merqba_36a42be7.png" />
+    <link rel="shortcut icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/assets/aistudio/Icono_de_entrega_r_pida_Merqba_36a42be7.png" />
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -22,16 +25,18 @@
               mono: ['Poppins', 'system-ui', 'sans-serif'],
             },
             colors: {
-              background: '#0B1120',
-              surface: '#131C2E',
-              surfaceElevated: '#1A263C',
-              surfaceHighlight: '#24324B',
-              primary: '#F97316',
-              primaryHover: '#EA580C',
+              background: '#000000',
+              surface: '#0A0A0B',
+              surfaceElevated: '#141416',
+              surfaceHighlight: '#242428',
+              primary: '#FF6B18',
+              primaryHover: '#FF8533',
+              brandAmber: '#FFB02E',
+              onPrimary: '#09090B',
               success: '#10B981',
               successHover: '#059669',
-              textMain: '#F8FAFC',
-              textMuted: '#94A3B8',
+              textMain: '#FFFFFF',
+              textMuted: '#A1A1AA',
             }
           }
         }
@@ -45,8 +50,8 @@
         font-family: 'Poppins', system-ui, sans-serif;
       }
       body {
-        background-color: #0B1120;
-        color: #F8FAFC;
+        background-color: #000000;
+        color: #FFFFFF;
         letter-spacing: 0.01em;
         -webkit-font-smoothing: antialiased;
         -webkit-tap-highlight-color: transparent;
@@ -55,7 +60,7 @@
         font-variant-numeric: tabular-nums;
       }
       *:focus-visible {
-        outline: 2px solid #F97316;
+        outline: 2px solid #FF6B18;
         outline-offset: 2px;
       }
       @media (prefers-reduced-motion: reduce) {

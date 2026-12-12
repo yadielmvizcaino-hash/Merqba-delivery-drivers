@@ -120,19 +120,19 @@ export const OrderCard: React.FC<OrderCardProps> = ({
 
   return (
     <article
-      className={`rounded-2xl border p-5 transition-colors duration-150 flex flex-col justify-between ${
+      className={`min-w-0 w-full overflow-hidden rounded-2xl border p-4 sm:p-5 transition-colors duration-150 flex flex-col justify-between ${
         isCancelled
           ? 'bg-surface/70 border-red-500/35 opacity-90'
           : isExpress
-            ? 'bg-gradient-to-br from-[#6b5006] via-[#4a390a] to-[#2e240a] border-yellow-500/60 shadow-[0_0_20px_rgba(234,179,8,0.18)]'
+            ? 'bg-gradient-to-br from-[#1C1405] via-[#110D04] to-[#0A0A0B] border-brandAmber/50 shadow-[0_0_24px_rgba(255,176,46,0.12)]'
             : 'bg-surface border-surfaceHighlight hover:border-primary/40'
       }`}
     >
-      <div>
+      <div className="min-w-0">
         {/* Header: Earnings, Order Number & Status */}
-        <div className="flex justify-between items-start gap-3 mb-5">
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex justify-between items-start gap-2.5 mb-5 min-w-0">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3
                 className={`text-2xl font-bold font-mono tabular-nums ${
                   isCancelled ? 'text-red-400' : 'text-textMain'
@@ -141,22 +141,22 @@ export const OrderCard: React.FC<OrderCardProps> = ({
                 {formatCurrency(isCancelled ? 0 : order.earnings)}
               </h3>
               {isCancelled && (
-                <span className="text-[11px] font-semibold text-red-300 bg-red-500/15 border border-red-500/30 px-2 py-0.5 rounded-md">
+                <span className="text-[11px] font-semibold text-red-300 bg-red-500/15 border border-red-500/30 px-2 py-0.5 rounded-md shrink-0">
                   Sin ganancia
                 </span>
               )}
               {isExpress && (
-                <span className="text-[11px] font-bold text-slate-950 bg-yellow-400 px-2 py-0.5 rounded-md uppercase tracking-wide">
+                <span className="text-[11px] font-bold text-onPrimary bg-gradient-to-r from-primary to-brandAmber px-2 py-0.5 rounded-md uppercase tracking-wide shrink-0">
                   VIP
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 text-xs text-textMuted mt-1">
-              <span className="font-mono">{order.orderNumber}</span>
+            <div className="flex items-center gap-1.5 text-xs text-textMuted mt-1 min-w-0">
+              <span className="font-mono shrink-0">{order.orderNumber}</span>
               {order.storeName && (
                 <>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-textMain/90 font-medium truncate max-w-[160px]">{order.storeName}</span>
+                  <span aria-hidden="true" className="shrink-0">·</span>
+                  <span className="text-textMain/90 font-medium truncate min-w-0">{order.storeName}</span>
                 </>
               )}
             </div>
@@ -166,14 +166,18 @@ export const OrderCard: React.FC<OrderCardProps> = ({
             type="button"
             disabled={isDetailedView}
             onClick={() => !isDetailedView && setExpanded(!expanded)}
-            className={`min-h-[40px] px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[38px] max-w-[52%] px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-semibold transition-colors shrink-0 ${
               isExpress
-                ? 'bg-black/25 hover:bg-black/35 border border-yellow-500/30'
+                ? 'bg-black/35 hover:bg-black/50 border border-brandAmber/35'
                 : 'bg-surfaceElevated hover:bg-surfaceHighlight border border-surfaceHighlight'
             } ${getStatusStyle(order.status)} ${isDetailedView ? 'cursor-default' : 'cursor-pointer'}`}
           >
-            <span>{getStatusText(order.status)}</span>
-            {!isDetailedView && (expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />)}
+            <span className="truncate">{getStatusText(order.status)}</span>
+            {!isDetailedView && (
+              <span className="shrink-0">
+                {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </span>
+            )}
           </button>
         </div>
 
@@ -186,9 +190,9 @@ export const OrderCard: React.FC<OrderCardProps> = ({
             </div>
             <div className="flex-1 min-w-0 pb-1">
               <p className="text-xs text-textMuted mb-0.5">Recoger en</p>
-              <p className="text-sm text-textMain font-medium leading-snug">{order.pickupAddress}</p>
+              <p className="text-sm text-textMain font-medium leading-snug break-words">{order.pickupAddress}</p>
               {expanded && order.pickupNotes && (
-                <p className="mt-2 bg-black/20 text-blue-200 text-xs px-3 py-2 rounded-xl border border-blue-500/20">
+                <p className="mt-2 bg-black/20 text-blue-200 text-xs px-3 py-2 rounded-xl border border-blue-500/20 break-words">
                   <span className="font-semibold">Nota:</span> {order.pickupNotes}
                 </p>
               )}
@@ -201,9 +205,9 @@ export const OrderCard: React.FC<OrderCardProps> = ({
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-xs text-textMuted mb-0.5">Entregar en</p>
-              <p className="text-sm text-textMain font-medium leading-snug">{order.deliveryAddress}</p>
+              <p className="text-sm text-textMain font-medium leading-snug break-words">{order.deliveryAddress}</p>
               {expanded && order.deliveryNotes && (
-                <p className="mt-2 bg-black/20 text-amber-200 text-xs px-3 py-2 rounded-xl border border-amber-500/20">
+                <p className="mt-2 bg-black/20 text-amber-200 text-xs px-3 py-2 rounded-xl border border-amber-500/20 break-words">
                   <span className="font-semibold">Nota de entrega:</span> {order.deliveryNotes}
                 </p>
               )}
@@ -212,7 +216,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
         </div>
       </div>
 
-      <div>
+      <div className="min-w-0">
         {/* Clean Unboxed Metadata Bar */}
         <div
           className={`flex items-center justify-between pt-3.5 border-t text-xs text-textMuted tabular-nums ${
@@ -266,7 +270,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
               <a
                 href={`tel:${order.customer.phone}`}
                 aria-label={`Llamar a ${order.customer.name}`}
-                className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary hover:bg-primary hover:text-white transition-colors shrink-0"
+                className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary hover:bg-primary hover:text-onPrimary transition-colors shrink-0"
               >
                 <Phone size={16} />
               </a>
@@ -322,7 +326,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
                     e.stopPropagation();
                     onAction(order.id, order.status === OrderStatus.PENDING ? 'accept' : 'update_status');
                   }}
-                  className="flex-1 min-h-[44px] px-4 bg-primary hover:bg-primaryHover text-white font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
+                  className="flex-1 min-h-[44px] px-4 bg-gradient-to-r from-primary to-brandAmber hover:brightness-110 text-onPrimary font-semibold text-sm rounded-xl transition-all flex items-center justify-center gap-2 whitespace-nowrap"
                 >
                   {actionLabel}
                 </button>

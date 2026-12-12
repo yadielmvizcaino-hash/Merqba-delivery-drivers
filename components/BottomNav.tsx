@@ -19,7 +19,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onTabChange, p
   return (
     <nav
       aria-label="Navegación principal"
-      className="md:hidden fixed bottom-0 left-0 right-0 bg-surface/95 backdrop-blur-md border-t border-surfaceHighlight z-50"
+      className="md:hidden fixed bottom-0 left-0 right-0 bg-black/95 backdrop-blur-md border-t border-surfaceHighlight z-50"
     >
       <div className="grid grid-cols-5 items-center h-16 px-1">
         {navItems.map((item) => {
@@ -35,7 +35,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onTabChange, p
               <div className="relative">
                 <item.icon size={20} strokeWidth={isActive ? 2.25 : 1.75} />
                 {item.id === 'my-orders' && pendingCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 bg-primary text-white text-[10px] font-mono font-bold tabular-nums rounded-md flex items-center justify-center">
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 bg-primary text-onPrimary text-[10px] font-mono font-bold tabular-nums rounded-md flex items-center justify-center">
                     {pendingCount}
                   </span>
                 )}

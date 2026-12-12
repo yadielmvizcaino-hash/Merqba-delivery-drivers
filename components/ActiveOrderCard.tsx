@@ -91,9 +91,9 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
         <div
           className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors duration-150 ${
             isCompleted
-              ? 'bg-success text-white'
+              ? 'bg-success text-onPrimary'
               : isActive
-              ? 'bg-primary text-white ring-4 ring-primary/20'
+              ? 'bg-primary text-onPrimary ring-4 ring-primary/20'
               : 'bg-surfaceElevated text-textMuted border border-surfaceHighlight'
           }`}
         >
@@ -138,20 +138,20 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
 
   return (
     <article
-      className={`rounded-2xl border p-5 sm:p-6 transition-colors duration-150 flex flex-col justify-between ${
+      className={`min-w-0 w-full overflow-hidden rounded-2xl border p-5 sm:p-6 transition-colors duration-150 flex flex-col justify-between ${
         isExpress
-          ? 'bg-gradient-to-br from-[#6b5006] via-[#4a390a] to-[#2e240a] border-yellow-500/60 shadow-[0_0_20px_rgba(234,179,8,0.18)]'
+          ? 'bg-gradient-to-br from-[#1C1405] via-[#110D04] to-[#0A0A0B] border-brandAmber/50 shadow-[0_0_24px_rgba(255,176,46,0.12)]'
           : 'bg-surface border-surfaceHighlight'
       }`}
     >
-      <div>
+      <div className="min-w-0">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 pb-5 border-b border-surfaceHighlight/80">
-          <div className="flex items-center gap-3.5 min-w-0">
+        <div className="flex items-start justify-between gap-4 pb-5 border-b border-surfaceHighlight/80 min-w-0">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
             <div
               className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${
                 isExpress
-                  ? 'bg-yellow-400/15 border-yellow-400/30 text-yellow-300'
+                  ? 'bg-brandAmber/15 border-brandAmber/35 text-brandAmber'
                   : 'bg-surfaceElevated border-surfaceHighlight text-primary'
               }`}
             >
@@ -161,7 +161,7 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs font-mono text-textMuted">{order.orderNumber}</span>
                 {isExpress && (
-                  <span className="text-[11px] font-bold text-slate-950 bg-yellow-400 px-2 py-0.5 rounded-md uppercase tracking-wide">
+                  <span className="text-[11px] font-bold text-onPrimary bg-gradient-to-r from-primary to-brandAmber px-2 py-0.5 rounded-md uppercase tracking-wide">
                     VIP
                   </span>
                 )}
@@ -249,9 +249,9 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
               <div className="w-2.5 h-2.5 rounded-full bg-blue-500 ring-4 ring-blue-500/15 shrink-0" />
               <div className="w-px flex-1 my-1.5 border-l border-dashed border-surfaceHighlight" />
             </div>
-            <div className="min-w-0">
+            <div className="flex-1 min-w-0">
               <p className="text-xs text-textMuted mb-0.5">Recoger en</p>
-              <p className="text-sm text-textMain font-medium leading-snug">{order.pickupAddress}</p>
+              <p className="text-sm text-textMain font-medium leading-snug break-words">{order.pickupAddress}</p>
             </div>
           </div>
 
@@ -261,9 +261,9 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-xs text-textMuted mb-0.5">Entregar en</p>
-              <p className="text-sm text-textMain font-medium leading-snug">{order.deliveryAddress}</p>
+              <p className="text-sm text-textMain font-medium leading-snug break-words">{order.deliveryAddress}</p>
               {order.deliveryNotes && (
-                <p className="mt-2 bg-black/20 text-amber-200 text-xs px-3 py-2 rounded-xl border border-amber-500/20">
+                <p className="mt-2 bg-black/20 text-amber-200 text-xs px-3 py-2 rounded-xl border border-amber-500/20 break-words">
                   <span className="font-semibold">Nota de entrega:</span> {order.deliveryNotes}
                 </p>
               )}
@@ -285,7 +285,7 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
           <a
             href={`tel:${order.customer.phone}`}
             aria-label={`Llamar a ${order.customer.name}`}
-            className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary hover:bg-primary hover:text-white transition-colors shrink-0"
+            className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary hover:bg-primary hover:text-onPrimary transition-colors shrink-0"
           >
             <Phone size={16} />
           </a>
@@ -340,7 +340,7 @@ export const ActiveOrderCard: React.FC<ActiveOrderCardProps> = ({ order, onActio
         <button
           type="button"
           onClick={() => onAction(order.id, 'next_status')}
-          className="w-full min-h-[46px] bg-primary hover:bg-primaryHover text-white font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-colors active:scale-[0.99]"
+          className="w-full min-h-[46px] bg-gradient-to-r from-primary to-brandAmber hover:brightness-110 text-onPrimary font-semibold text-sm rounded-xl flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
         >
           {order.status === OrderStatus.ACCEPTED
             ? 'Comenzar viaje (Pendiente a recoger)'

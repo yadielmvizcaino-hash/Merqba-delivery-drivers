@@ -44,7 +44,6 @@ import {
   ArrowLeft,
   Camera,
   CheckCircle2,
-  Bike,
   Building2,
   CreditCard,
   AlertCircle,
@@ -707,10 +706,10 @@ const ConfirmModal = ({
             type="button"
             disabled={isLoading}
             onClick={onConfirm}
-            className={`min-h-[42px] px-5 py-2 rounded-xl text-sm font-semibold text-white transition-colors disabled:opacity-60 ${
+            className={`min-h-[42px] px-5 py-2 rounded-xl text-sm font-semibold transition-colors disabled:opacity-60 ${
               confirmVariant === 'danger'
-                ? 'bg-red-600 hover:bg-red-700'
-                : 'bg-primary hover:bg-primaryHover'
+                ? 'bg-red-600 hover:bg-red-700 text-white'
+                : 'bg-gradient-to-r from-primary to-brandAmber hover:brightness-110 text-onPrimary'
             }`}
           >
             {isLoading ? 'Procesando...' : confirmLabel}
@@ -857,7 +856,7 @@ const Dashboard = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
               onClick={() => setShowFilters(!showFilters)}
               className={`min-h-[44px] px-4 rounded-xl transition-colors flex items-center gap-2 text-sm font-medium whitespace-nowrap ${
                 showFilters || hasActiveFilters
-                  ? 'bg-primary text-white'
+                  ? 'bg-primary text-onPrimary font-semibold'
                   : 'bg-surface border border-surfaceHighlight text-textMuted hover:text-textMain hover:bg-surfaceElevated'
               }`}
             >
@@ -995,7 +994,7 @@ const Dashboard = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                 <button
                   type="button"
                   onClick={() => navigate('/profile')}
-                  className="min-h-[42px] px-5 py-2 bg-primary hover:bg-primaryHover text-white text-sm font-semibold rounded-xl transition-colors"
+                  className="min-h-[42px] px-5 py-2 bg-gradient-to-r from-primary to-brandAmber hover:brightness-110 text-onPrimary text-sm font-semibold rounded-xl transition-all"
                 >
                   Ver Mi Perfil
                 </button>
@@ -1004,7 +1003,7 @@ const Dashboard = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                   <button
                     type="button"
                     onClick={clearFilters}
-                    className="min-h-[42px] px-5 py-2 bg-primary hover:bg-primaryHover text-white text-sm font-semibold rounded-xl transition-colors"
+                    className="min-h-[42px] px-5 py-2 bg-primary hover:bg-primaryHover text-onPrimary text-sm font-semibold rounded-xl transition-colors"
                   >
                     Limpiar filtros
                   </button>
@@ -1116,7 +1115,7 @@ const MyOrders = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
             <button
               type="button"
               onClick={handleAction}
-              className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 bg-primary hover:bg-primaryHover text-white font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-primary/20"
+              className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 bg-gradient-to-r from-primary to-brandAmber hover:brightness-110 text-onPrimary font-semibold text-sm rounded-xl transition-all flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-primary/20"
             >
               <Truck size={18} />
               <span>{btnText}</span>
@@ -1137,7 +1136,7 @@ const MyOrders = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="min-h-[44px] px-6 py-2.5 bg-primary hover:bg-primaryHover text-white text-sm font-semibold rounded-xl transition-colors"
+            className="min-h-[44px] px-6 py-2.5 bg-gradient-to-r from-primary to-brandAmber hover:brightness-110 text-onPrimary text-sm font-semibold rounded-xl transition-all"
           >
             Explorar pedidos disponibles
           </button>
@@ -1223,7 +1222,7 @@ const History = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                   onClick={() => setStatusFilter(opt.id)}
                   className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                     statusFilter === opt.id
-                      ? 'bg-primary text-white'
+                      ? 'bg-primary text-onPrimary'
                       : 'text-textMuted hover:text-textMain'
                   }`}
                 >
@@ -1247,7 +1246,7 @@ const History = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="min-h-[44px] px-6 py-2.5 bg-primary hover:bg-primaryHover text-white text-sm font-semibold rounded-xl transition-colors"
+            className="min-h-[44px] px-6 py-2.5 bg-gradient-to-r from-primary to-brandAmber hover:brightness-110 text-onPrimary text-sm font-semibold rounded-xl transition-all"
           >
             Ver pedidos disponibles
           </button>
@@ -1316,7 +1315,7 @@ const Earnings = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
             type="button"
             onClick={store.requestWithdrawal}
             disabled={store.driver.balance < 10}
-            className="w-full min-h-[46px] bg-primary hover:bg-primaryHover disabled:bg-surfaceElevated disabled:text-textMuted text-white font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 disabled:cursor-not-allowed"
+            className="w-full min-h-[46px] bg-gradient-to-r from-primary to-brandAmber hover:brightness-110 disabled:bg-none disabled:bg-surfaceElevated disabled:text-textMuted text-onPrimary font-semibold text-sm rounded-xl transition-all flex items-center justify-center gap-2 disabled:cursor-not-allowed"
           >
             <span>{store.driver.balance < 10 ? 'Mínimo para retirar: $10.00' : 'Solicitar retiro'}</span>
             <ArrowUpRight size={18} />
@@ -1381,7 +1380,7 @@ const Earnings = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                 type="button"
                 onClick={() => setTxFilter(tab.id)}
                 className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                  txFilter === tab.id ? 'bg-primary text-white' : 'text-textMuted hover:text-textMain'
+                  txFilter === tab.id ? 'bg-primary text-onPrimary' : 'text-textMuted hover:text-textMain'
                 }`}
               >
                 {tab.label}
@@ -1571,7 +1570,7 @@ const Profile = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
                     <button
                       type="button"
                       onClick={saveCard}
-                      className="flex-1 min-h-[38px] bg-primary hover:bg-primaryHover text-white rounded-xl text-xs font-semibold transition-colors"
+                      className="flex-1 min-h-[38px] bg-primary hover:bg-primaryHover text-onPrimary rounded-xl text-xs font-semibold transition-colors"
                     >
                       Guardar
                     </button>
@@ -1874,13 +1873,18 @@ const Login = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
     <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-background">
       <div className="w-full max-w-md bg-surface border border-surfaceHighlight rounded-2xl p-6 sm:p-8 shadow-2xl">
         <div className="text-center mb-8">
-          <div className="w-14 h-14 bg-primary/15 border border-primary/30 rounded-2xl mx-auto mb-4 flex items-center justify-center">
-            <Bike size={28} className="text-primary" />
+          <div className="inline-flex items-center justify-center bg-black px-3 py-1.5 rounded-2xl border border-surfaceHighlight mb-3">
+            <img
+              src="/assets/aistudio/merqba_logo_HD_fe5c172d.png"
+              alt="Merqba"
+              referrerPolicy="no-referrer"
+              className="h-12 w-auto object-contain"
+            />
           </div>
-          <h1 className="text-3xl font-bold text-textMain tracking-tight">
-            Merqba <span className="text-primary">Delivery</span>
-          </h1>
-          <p className="text-textMuted text-sm mt-1">Inicia sesión con tu cuenta de repartidor</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-brandAmber">
+            Drivers
+          </p>
+          <p className="text-textMuted text-sm mt-2">Inicia sesión con tu cuenta de repartidor</p>
         </div>
 
         {errorMsg && (
@@ -1941,7 +1945,7 @@ const Login = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full min-h-[46px] bg-primary hover:bg-primaryHover disabled:opacity-60 text-white font-semibold rounded-xl transition-colors active:scale-[0.99] text-sm"
+            className="w-full min-h-[46px] bg-gradient-to-r from-primary to-brandAmber hover:brightness-110 disabled:opacity-60 text-onPrimary font-semibold rounded-xl transition-all active:scale-[0.99] text-sm"
           >
             {submitting ? 'Verificando...' : 'Iniciar sesión'}
           </button>
@@ -2043,16 +2047,24 @@ const Register = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
 
   return (
     <div className="min-h-screen bg-background text-textMain flex flex-col">
-      <header className="px-6 py-4 flex items-center gap-4 border-b border-surfaceHighlight bg-surface">
-        <button
-          type="button"
-          onClick={handleBack}
-          aria-label="Volver"
-          className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-surfaceElevated rounded-xl transition-colors"
-        >
-          <ArrowLeft size={20} />
-        </button>
-        <h1 className="text-lg font-bold">Registro de Conductor</h1>
+      <header className="px-6 py-4 flex items-center justify-between gap-4 border-b border-surfaceHighlight bg-black">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={handleBack}
+            aria-label="Volver"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-surfaceElevated rounded-xl transition-colors"
+          >
+            <ArrowLeft size={20} />
+          </button>
+          <h1 className="text-lg font-bold">Registro de Conductor</h1>
+        </div>
+        <img
+          src="/assets/aistudio/merqba_logo_HD_fe5c172d.png"
+          alt="Merqba"
+          referrerPolicy="no-referrer"
+          className="h-7 w-auto object-contain rounded-md hidden sm:block"
+        />
       </header>
 
       <div className="flex-1 p-6 flex items-center justify-center">
@@ -2157,7 +2169,7 @@ const Register = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full min-h-[46px] bg-primary hover:bg-primaryHover disabled:opacity-60 text-white font-semibold rounded-xl transition-colors active:scale-[0.99] flex items-center justify-center gap-2 text-sm"
+                className="w-full min-h-[46px] bg-gradient-to-r from-primary to-brandAmber hover:brightness-110 disabled:opacity-60 text-onPrimary font-semibold rounded-xl transition-all active:scale-[0.99] flex items-center justify-center gap-2 text-sm"
               >
                 <span>{submitting ? 'Registrando...' : 'Finalizar registro'}</span>
                 <ChevronRight size={18} />
@@ -2173,11 +2185,14 @@ const Register = ({ store }: { store: ReturnType<typeof useAppStore> }) => {
 // --- Layout Shell & Auth Guard ---
 const AuthLoadingSplash = () => (
   <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-background text-textMain">
-    <div className="w-14 h-14 bg-primary/15 border border-primary/30 rounded-2xl mb-4 flex items-center justify-center">
-      <Bike size={28} className="text-primary animate-pulse" />
-    </div>
-    <p className="text-base font-semibold text-textMain">Merqba Delivery</p>
-    <p className="text-xs text-textMuted mt-1">Verificando sesión...</p>
+    <img
+      src="/assets/aistudio/merqba_logo_HD_fe5c172d.png"
+      alt="Merqba"
+      referrerPolicy="no-referrer"
+      className="h-12 w-auto object-contain rounded-xl mb-4"
+    />
+    <div className="w-6 h-6 border-2 border-primary/25 border-t-primary rounded-full animate-spin mb-3" />
+    <p className="text-xs text-textMuted">Verificando sesión...</p>
   </div>
 );
 
@@ -2257,8 +2272,31 @@ const Layout = ({
       </div>
 
       <main className="flex-1 relative h-full overflow-y-auto bg-background scroll-smooth">
+        {/* Mobile Top Header (< md) */}
+        <div className="flex md:hidden items-center justify-between px-4 py-2.5 bg-black/95 backdrop-blur-md border-b border-surfaceHighlight sticky top-0 z-30">
+          <div className="flex items-center gap-2">
+            <img
+              src="/assets/aistudio/merqba_logo_HD_fe5c172d.png"
+              alt="Merqba"
+              referrerPolicy="no-referrer"
+              className="h-8 w-auto object-contain rounded-lg"
+            />
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-brandAmber whitespace-nowrap">
+              Drivers
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleNav('profile')}
+            aria-label="Ir a mi perfil"
+            className="flex items-center gap-2 text-xs font-medium text-textMain min-h-[40px]"
+          >
+            <DriverAvatar src={store.driver.avatar} name={store.driver.name} sizeClass="w-8 h-8" />
+          </button>
+        </div>
+
         {/* Tablet Top Header (md to lg) */}
-        <div className="hidden md:flex lg:hidden items-center justify-between px-6 py-3.5 bg-surface/90 backdrop-blur-md border-b border-surfaceHighlight sticky top-0 z-30">
+        <div className="hidden md:flex lg:hidden items-center justify-between px-6 py-3 bg-black/95 backdrop-blur-md border-b border-surfaceHighlight sticky top-0 z-30">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -2268,8 +2306,14 @@ const Layout = ({
             >
               <Menu size={22} />
             </button>
-            <span className="font-bold text-lg text-textMain whitespace-nowrap">
-              Merqba <span className="text-primary">Delivery</span>
+            <img
+              src="/assets/aistudio/merqba_logo_HD_fe5c172d.png"
+              alt="Merqba"
+              referrerPolicy="no-referrer"
+              className="h-8 w-auto object-contain rounded-lg"
+            />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-brandAmber whitespace-nowrap">
+              Drivers
             </span>
           </div>
           <button
